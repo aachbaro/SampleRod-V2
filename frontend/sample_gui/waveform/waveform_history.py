@@ -53,6 +53,10 @@ class WaveformHistoryController:
         if cmd["action"] == "add_marker":
             w.remove_marker(cmd["time"])
 
+        elif cmd["action"] == "loudness":
+            from .waveform_loudness import replace_audio
+            replace_audio(w, cmd["before"])
+
         elif cmd["action"] == "cut":
             w._undo_cut(cmd)
 
@@ -84,6 +88,10 @@ class WaveformHistoryController:
 
         if cmd["action"] == "add_marker":
             w.add_marker(cmd["time"])
+
+        elif cmd["action"] == "loudness":
+            from .waveform_loudness import replace_audio
+            replace_audio(w, cmd["after"])
 
         elif cmd["action"] == "cut":
             # on refait exactement le meme cut

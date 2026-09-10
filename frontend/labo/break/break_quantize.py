@@ -18,7 +18,8 @@ from backend.services.drum_analysis_service import (
     DEFAULT_QUANTIZE_GRID_DIVISION,
     DrumQuantizedPreview,
 )
-from frontend.labo.lab_artifact import LabArtifact
+from frontend.labo.lab_artifact import ArtifactFileDurability
+from frontend.labo.artifacts.creation import ArtifactCreationRequest, ArtifactCreationService
 
 
 class BreakQuantizeController:
@@ -49,7 +50,7 @@ class BreakQuantizeController:
             )
             self.widget._toggle_audio_preview(preview.temp_path, float(preview.duration_s or 0.0))
         else:
-            artifact = LabArtifact(
+            artifact = ArtifactCreationService().create(ArtifactCreationRequest(
                 artifact_id=uuid.uuid4().hex,
                 kind="break_preview",
                 display_name=preview.display_name,
@@ -66,7 +67,8 @@ class BreakQuantizeController:
                     "grid_division": preview.grid_division,
                     "quantize_strength": preview.quantize_strength,
                 },
-            )
+                file_durability=ArtifactFileDurability.TEMPORARY,
+            )).artifact
             self.widget.status_label.setText(f"Preview quantizee prete: {preview.display_name}")
             self.widget.artifactCreated.emit(artifact)
         self.widget._refresh_actions()

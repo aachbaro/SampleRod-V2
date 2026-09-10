@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QSizePolicy,
     QWidget,
+    QPushButton,
 )
 import pyqtgraph as pg
 
@@ -253,6 +254,11 @@ class WaveformUIBuilder:
         toolbar_layout.setContentsMargins(0, 0, 0, 0)
         toolbar_layout.setSpacing(6)
 
+        from .waveform_loudness import open_loudness
+        w.loudness_button = QPushButton("LUFS / Crêtes")
+        w.loudness_button.setToolTip("Régler les LUFS ou les crêtes en dBFS et exporter les deux versions")
+        w.loudness_button.clicked.connect(lambda: open_loudness(w))
+        toolbar_layout.addWidget(w.loudness_button)
         toolbar_layout.addStretch()
 
         # Boutons petits pour save / undo / redo

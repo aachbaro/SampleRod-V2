@@ -62,7 +62,8 @@ from frontend.sample_gui.wave_form import WaveformWidget
 from frontend.styles import theme
 from frontend.ui import IconButton
 
-from .lab_artifact import LabArtifact
+from .lab_artifact import ArtifactFileDurability
+from .artifacts.creation import ArtifactCreationRequest, ArtifactCreationService
 from .waveform_tool_dnd import (
     can_accept_waveform_drop,
     has_supported_waveform_drop,
@@ -304,7 +305,7 @@ class WaveformToolWidget(QWidget):
             kind="audio_selection",
         )
         temp_path = self._write_temp_snapshot(audio, int(waveform.sample_rate), display_name)
-        artifact = LabArtifact(
+        artifact = ArtifactCreationService().create(ArtifactCreationRequest(
             artifact_id=uuid.uuid4().hex,
             kind="slice",
             display_name=display_name,
@@ -317,7 +318,8 @@ class WaveformToolWidget(QWidget):
             origin="waveform_selection",
             operation="slice_selection",
             sample_rate=int(waveform.sample_rate),
-        )
+            file_durability=ArtifactFileDurability.TEMPORARY,
+        )).artifact
         self.info_label.setText(f"Artefact cree: {display_name}")
         self.artifactCreated.emit(artifact)
 
@@ -339,7 +341,7 @@ class WaveformToolWidget(QWidget):
             kind="current_file",
         )
         temp_path = self._write_temp_snapshot(audio, int(waveform.sample_rate), display_name)
-        artifact = LabArtifact(
+        artifact = ArtifactCreationService().create(ArtifactCreationRequest(
             artifact_id=uuid.uuid4().hex,
             kind="current_file",
             display_name=display_name,
@@ -350,7 +352,8 @@ class WaveformToolWidget(QWidget):
             origin="waveform_current_file",
             operation="capture_current_file",
             sample_rate=int(waveform.sample_rate),
-        )
+            file_durability=ArtifactFileDurability.TEMPORARY,
+        )).artifact
         self.info_label.setText(f"Artefact cree: {display_name}")
         self.artifactCreated.emit(artifact)
 

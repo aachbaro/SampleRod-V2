@@ -4,17 +4,15 @@
 #   que les outils ont produit (slices, stems, breaks...), avec pour chaque
 #   ligne : lecture/pause, curseur de position, suppression, et menu complet.
 # - C'est aussi un point de DEPART de glisser-deposer : on peut tirer un
-#   artefact vers un dossier, la Reserve, le Compositeur... La semantique
-#   est "deplacer" : une fois depose ailleurs, l'artefact quitte le plateau
-#   (et son fichier temporaire est supprime si la cible a fait une copie).
+#   artefact vers un dossier, la Reserve, le Compositeur... Un drag de travail
+#   reste non destructif ; seul le protocole explicite du Bin retire la fiche.
 #
 # CLASSES ET FONCTIONS (sommaire)
 # - _fmt_ms()     : millisecondes -> "M:SS" ou "X.Xs".
-# - _short_kind() : type -> badge court (CUT, STEM, FILE, QTZ, BRK).
 # - ArtifactTrayRow (QWidget) : une ligne du plateau
 #   - signaux : previewRequested, saveRequested, openRequested,
 #     seekRequested, removeRequested(id, supprimer_fichier?).
-#   - _build_ui()  : bouton play, badge, nom tronque, slider, temps, croix.
+#   - _build_ui()  : play, nom prioritaire, ligne contextuelle, slider, menu.
 #   - refresh()    : remet la ligne en accord avec la fiche (tooltip riche).
 #   - set_playing()/update_position()/_reset_position()/_apply_play_state():
 #     suivi visuel de la lecture.
@@ -23,16 +21,14 @@
 #   - mousePress/MoveEvent + _start_drag() : drag du fichier vers une cible
 #     externe (avec suppression de la source selon le resultat du drop).
 #   - contextMenuEvent() : menu clic-droit (lire, ouvrir, sauvegarder,
-#     ouvrir le dossier, supprimer).
+#     révéler dans le dossier, retirer du plateau).
 # - ArtifactTrayWidget (QWidget) : le plateau complet
 #   - signaux : saveArtifactRequested, openArtifactRequested (vers LaboWidget).
 #   - _build_ui()/_toggle_expand() : en-tete repliable + liste.
 #   - upsert_artifact()/set_artifacts()/artifact() : gestion des lignes.
 #   - _on_remove_requested() : retire la ligne (et le fichier si demande).
-#   - _toggle_preview()/_on_seek_requested() : pilotage du lecteur audio
-#     partage (un faux "sample_id" est derive du hash de l'artefact).
-#   - _is_playing()/_sync_preview_state() : synchronisation 10x/s de l'etat
-#     visuel avec le lecteur.
+#   - _toggle_preview()/_on_seek_requested() : adaptateurs minces vers le
+#     controleur de preview Artefacts partage par la session.
 #   - _update_count()/_apply_styles().
 #
 # LIENS CLES
@@ -44,23 +40,24 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import QEvent, QPoint, QMimeData, QSize, QTimer, QUrl, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QSize, QUrl, Qt, Signal
 from PySide6.QtGui import QDesktopServices, QDrag
 from frontend.dragdrop import (
-    DragItem, DragKind, DragPayload, DragProvenance, DropAcceptance, DropAction,
-    MaterialOperation, MaterialStatus,
-    attach_payload, describe_drop, drag_controller, drag_preview_pixmap, drag_session,
+    DragKind, DragPayload, DropAcceptance, DropAction,
+    describe_drop, drag_controller, drag_preview_pixmap, drag_session,
     payload_from_mime,
 )
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
+    QGridLayout,
     QInputDialog,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QMenu,
     QPushButton,
+    QToolButton,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -68,18 +65,22 @@ from PySide6.QtWidgets import (
 
 from frontend.custom_widgets import CustomSlider
 
-from backend.services.audio_metadata import get_audio_duration
 from frontend.styles import theme
 
 from .audio_drop import can_accept_audio_drop, has_supported_audio_drop, resolve_audio_drop_paths
 from .artifact_store import ensure_lab_artifact_store
+from .artifacts.creation import ArtifactCreationService
+from .artifacts.preview import ensure_artifact_preview
+from .artifacts.mutations import ensure_artifact_mutations
+from .artifacts.drag import ArtifactDragBuilder
+from .artifacts.formatters import (
+    format_artifact_duration,
+    format_artifact_secondary_line,
+    format_artifact_tooltip,
+)
 from .lab_artifact import (
     LabArtifact,
-    artifact_duration_label,
     artifact_file_path,
-    artifact_kind_label,
-    artifact_source_name,
-    artifact_status_label,
 )
 
 
@@ -91,17 +92,6 @@ def _fmt_ms(ms: float) -> str:
         s = int(secs) % 60
         return f"{m}:{s:02d}"
     return f"{secs:.1f}s"
-
-
-def _short_kind(kind: str) -> str:
-    """Type d'artefact -> badge court affiche dans la ligne."""
-    return {
-        "slice": "CUT",
-        "stem": "STEM",
-        "current_file": "FILE",
-        "break_preview": "QTZ",
-        "break_pattern": "BRK",
-    }.get(kind, kind.upper()[:4])
 
 
 def _payload_is_existing_artifact(payload: DragPayload | None, artifact_ids) -> bool:
@@ -116,7 +106,9 @@ def _payload_is_existing_artifact(payload: DragPayload | None, artifact_ids) -> 
 
 
 class ArtifactTrayRow(QWidget):
-    """Une ligne du plateau : [play] [badge] nom [slider] temps [x]."""
+    """Carte compacte : lecture, nom prioritaire, contexte et menu."""
+
+    CARD_HEIGHT = 58
 
     previewRequested = Signal(str)
     saveRequested = Signal(str)
@@ -129,17 +121,24 @@ class ArtifactTrayRow(QWidget):
         self.artifact = artifact
         self.app_context = app_context
         self._drag_start_pos: QPoint | None = None
+        self._drag_blocked_by_child = False
         self._playing = False
+        self._active = False
+        self._paused = False
         self._build_ui()
         self.refresh()
 
     def _build_ui(self) -> None:
         self.setObjectName("ArtifactTrayRow")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        # Hauteur stable dans les trois régimes : aucune carte ne se fait
+        # rogner lorsque le slider apparaît ou disparaît.
+        self.setFixedHeight(self.CARD_HEIGHT)
 
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 5, 8, 5)
-        layout.setSpacing(6)
+        layout = QGridLayout(self)
+        layout.setContentsMargins(7, 5, 6, 5)
+        layout.setHorizontalSpacing(7)
+        layout.setVerticalSpacing(1)
 
         # ── Bouton play / pause ──────────────────────────────────────────
         self.play_button = QPushButton("▶")
@@ -150,10 +149,6 @@ class ArtifactTrayRow(QWidget):
             lambda: self.previewRequested.emit(self.artifact.artifact_id)
         )
 
-        # ── Badge de type ────────────────────────────────────────────────
-        self.kind_label = QLabel("")
-        self.kind_label.setObjectName("ArtifactKind")
-
         # ── Nom (tronqué, tooltip = métas complètes) ─────────────────────
         self.name_label = QLabel("")
         self.name_label.setObjectName("ArtifactName")
@@ -162,6 +157,10 @@ class ArtifactTrayRow(QWidget):
         self.name_label.setCursor(Qt.CursorShape.PointingHandCursor)
         self.name_label.setToolTip("Double-clique pour renommer l'artefact")
         self.name_label.mouseDoubleClickEvent = self._on_name_double_click  # type: ignore[assignment]
+
+        self.secondary_label = QLabel("")
+        self.secondary_label.setObjectName("ArtifactSecondary")
+        self.secondary_label.setMinimumWidth(0)
 
         # ── Slider de lecture (même logique que les sample cards) ─────────
         self.slider = CustomSlider(Qt.Orientation.Horizontal)
@@ -175,25 +174,28 @@ class ArtifactTrayRow(QWidget):
         # ── Temps ────────────────────────────────────────────────────────
         self.time_label = QLabel("—")
         self.time_label.setObjectName("ArtifactTime")
-        self.time_label.setFixedWidth(42)
+        self.time_label.setFixedWidth(44)
         self.time_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
-        # ── Bouton supprimer ─────────────────────────────────────────────
-        self.delete_button = QPushButton("✕")
-        self.delete_button.setObjectName("ArtifactDeleteBtn")
-        self.delete_button.setFixedSize(18, 18)
-        self.delete_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.delete_button.setToolTip("Supprimer l'artefact")
-        self.delete_button.clicked.connect(
-            lambda: self.removeRequested.emit(self.artifact.artifact_id, True)
-        )
+        self.menu_button = QToolButton()
+        self.menu_button.setObjectName("ArtifactMenuBtn")
+        self.menu_button.setText("⋮")
+        self.menu_button.setFixedSize(24, 24)
+        self.menu_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.menu_button.setToolTip("Actions")
+        self.menu_button.clicked.connect(self._show_actions_menu)
 
-        layout.addWidget(self.play_button)
-        layout.addWidget(self.kind_label)
-        layout.addWidget(self.name_label)
-        layout.addWidget(self.slider, 1)
-        layout.addWidget(self.time_label)
-        layout.addWidget(self.delete_button)
+        self._drag_excluded_widgets = (self.play_button, self.slider, self.menu_button)
+        for widget in self._drag_excluded_widgets:
+            widget.installEventFilter(self)
+
+        layout.addWidget(self.play_button, 0, 0, 2, 1)
+        layout.addWidget(self.name_label, 0, 1)
+        layout.addWidget(self.menu_button, 0, 3, 2, 1)
+        layout.addWidget(self.secondary_label, 1, 1)
+        layout.addWidget(self.time_label, 1, 2)
+        layout.addWidget(self.slider, 2, 1, 1, 2)
+        layout.setColumnStretch(1, 1)
 
         self._update_compact_layout()
 
@@ -202,11 +204,30 @@ class ArtifactTrayRow(QWidget):
         self._update_compact_layout()
         self._refresh_display_name()
 
+    def eventFilter(self, watched, event):
+        if watched in getattr(self, "_drag_excluded_widgets", ()):
+            if event.type() == QEvent.Type.MouseButtonPress:
+                self._drag_blocked_by_child = True
+                self._drag_start_pos = None
+            elif event.type() == QEvent.Type.MouseButtonRelease:
+                self._drag_blocked_by_child = False
+                self._drag_start_pos = None
+        return super().eventFilter(watched, event)
+
     def _update_compact_layout(self) -> None:
         """Conserve une carte complète en sacrifiant les infos secondaires."""
         width = self.width()
-        self.slider.setVisible(width >= 390)
-        self.time_label.setVisible(width >= 320)
+        regime = "large" if width >= 500 else "medium" if width >= 330 else "narrow"
+        self.setProperty("layoutRegime", regime)
+        # Le seek rapide est une action primaire du plateau : la barre reste
+        # disponible même en largeur étroite, sans modifier la hauteur.
+        self.slider.setVisible(True)
+        self.time_label.setVisible(regime != "narrow")
+        self.secondary_label.setText(format_artifact_secondary_line(
+            self.artifact,
+            include_detail=regime != "narrow",
+            include_duration=False,
+        ))
 
     def _refresh_display_name(self) -> None:
         available = max(20, self.name_label.width() - 4)
@@ -224,18 +245,15 @@ class ArtifactTrayRow(QWidget):
     def refresh(self) -> None:
         """Met la ligne en accord avec la fiche de l'artefact.
 
-        Met a jour badge, nom (tronque avec "..." si trop long), bornes du
+        Met a jour nom (tronque avec "..." si trop long), contexte, bornes du
         slider, tooltip detaille, et desactive lecture/slider si le fichier
         audio n'existe plus.
         """
         artifact = self.artifact
         active_path = artifact_file_path(artifact)
-        stem_name = str(artifact.metadata.get("stem_name", "") or "").strip()
-
-        self.kind_label.setText(_short_kind(artifact.kind))
-
         # Nom élisionné
         self._refresh_display_name()
+        self._update_compact_layout()
 
         # Slider range
         duration_ms = int((artifact.duration or 0.0) * 1000)
@@ -244,22 +262,12 @@ class ArtifactTrayRow(QWidget):
             self.slider.blockSignals(True)
             self.slider.setValue(0)
             self.slider.blockSignals(False)
-            self.time_label.setText(_fmt_ms(duration_ms) if duration_ms > 0 else "—")
+            self.time_label.setText(format_artifact_duration(artifact.duration) or "—")
 
         # Tooltip riche
-        parts = [
-            artifact.display_name,
-            f"Stem : {stem_name}" if stem_name else "",
-            f"Source : {artifact_source_name(artifact)}",
-            f"Durée : {artifact_duration_label(artifact.duration)}",
-            f"Statut : {artifact_status_label(artifact)}",
-            "Matière : ARTEFACT",
-            f"Opération : {artifact.operation or artifact.origin}"
-            if (artifact.operation or artifact.origin) else "",
-            f"Origine : {artifact.origin}" if artifact.origin else "",
-            f"Chemin : {active_path or artifact.source_path}",
-        ]
-        self.setToolTip("\n".join(p for p in parts if p))
+        tooltip = format_artifact_tooltip(artifact)
+        self.setToolTip(tooltip)
+        self.name_label.setToolTip(tooltip)
 
         has_file = bool(active_path and os.path.isfile(active_path))
         self.play_button.setEnabled(has_file)
@@ -269,13 +277,18 @@ class ArtifactTrayRow(QWidget):
     # ------------------------------------------------------------------
     # État lecture
 
-    def set_playing(self, playing: bool) -> None:
-        if self._playing == bool(playing):
-            return
-        self._playing = bool(playing)
-        if not self._playing:
+    def set_preview_state(self, active: bool, playing: bool, paused: bool = False) -> None:
+        was_active = self._active
+        self._active = bool(active)
+        self._playing = bool(active and playing)
+        self._paused = bool(active and paused)
+        if was_active and not self._active:
             self._reset_position()
         self._apply_play_state()
+
+    def set_playing(self, playing: bool) -> None:
+        """Adaptateur historique conservé pour les tests et appels existants."""
+        self.set_preview_state(bool(playing), bool(playing), False)
 
     def update_position(self, pos_ms: float) -> None:
         duration_ms = self.slider.maximum()
@@ -295,6 +308,9 @@ class ArtifactTrayRow(QWidget):
 
     def _apply_play_state(self) -> None:
         self.play_button.setText("⏸" if self._playing else "▶")
+        self.setProperty("previewActive", self._active)
+        self.style().unpolish(self)
+        self.style().polish(self)
 
     # ------------------------------------------------------------------
     # Slider seek
@@ -306,7 +322,7 @@ class ArtifactTrayRow(QWidget):
 
 
     # ------------------------------------------------------------------
-    # Souris / drag-and-drop (move)
+    # Souris / drag-and-drop non destructif
 
     def mouseDoubleClickEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -316,13 +332,14 @@ class ArtifactTrayRow(QWidget):
         super().mouseDoubleClickEvent(event)
 
     def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton and not self._drag_blocked_by_child:
             self._drag_start_pos = event.position().toPoint()
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
         if (
             event.buttons() & Qt.MouseButton.LeftButton
+            and not self._drag_blocked_by_child
             and self._drag_start_pos is not None
             and (event.position().toPoint() - self._drag_start_pos).manhattanLength()
             >= QApplication.startDragDistance()
@@ -332,17 +349,21 @@ class ArtifactTrayRow(QWidget):
             return
         super().mouseMoveEvent(event)
 
-    def contextMenuEvent(self, event) -> None:
+    def mouseReleaseEvent(self, event) -> None:
+        self._drag_start_pos = None
+        super().mouseReleaseEvent(event)
+
+    def _build_actions_menu(self) -> QMenu:
         path = artifact_file_path(self.artifact)
         menu = QMenu(self)
         preview_label = "Stopper l'écoute" if self._playing else "Lire"
         preview_action = menu.addAction(preview_label)
         open_action = menu.addAction("Ouvrir dans Waveform")
-        rename_action = menu.addAction("Renommer…")
+        rename_action = menu.addAction("Renommer l'artefact")
         save_action = menu.addAction("Sauvegarder sous…")
-        reveal_action = menu.addAction("Ouvrir le dossier")
+        reveal_action = menu.addAction("Révéler dans le dossier")
         menu.addSeparator()
-        delete_action = menu.addAction("Supprimer l'artefact")
+        delete_action = menu.addAction("Retirer du plateau")
 
         if not path or not os.path.isfile(path):
             preview_action.setEnabled(False)
@@ -350,7 +371,22 @@ class ArtifactTrayRow(QWidget):
             save_action.setEnabled(False)
             reveal_action.setEnabled(False)
 
-        action = menu.exec(event.globalPos())
+        menu.setProperty("artifactActions", {
+            "preview": preview_action, "open": open_action, "rename": rename_action,
+            "save": save_action, "reveal": reveal_action, "remove": delete_action,
+        })
+        menu.triggered.connect(lambda action: self._handle_menu_action(action, menu))
+        return menu
+
+    def _handle_menu_action(self, action, menu: QMenu) -> None:
+        actions = menu.property("artifactActions") or {}
+        path = artifact_file_path(self.artifact)
+        preview_action = actions.get("preview")
+        open_action = actions.get("open")
+        rename_action = actions.get("rename")
+        save_action = actions.get("save")
+        reveal_action = actions.get("reveal")
+        delete_action = actions.get("remove")
         if action is preview_action:
             self.previewRequested.emit(self.artifact.artifact_id)
         elif action is open_action:
@@ -363,6 +399,13 @@ class ArtifactTrayRow(QWidget):
             QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(path)))
         elif action is delete_action:
             self.removeRequested.emit(self.artifact.artifact_id, True)
+
+    def _show_actions_menu(self) -> None:
+        menu = self._build_actions_menu()
+        menu.exec(self.menu_button.mapToGlobal(self.menu_button.rect().bottomRight()))
+
+    def contextMenuEvent(self, event) -> None:
+        self._build_actions_menu().exec(event.globalPos())
 
     def _on_name_double_click(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -387,54 +430,26 @@ class ArtifactTrayRow(QWidget):
         store = ensure_lab_artifact_store(self.app_context) if self.app_context is not None else None
         if store is None:
             return
-        store.rename_artifact(self.artifact.artifact_id, new_name)
+        ensure_artifact_mutations(self.app_context, store).rename_display(
+            self.artifact.artifact_id, new_name,
+        )
 
     def _start_drag(self) -> None:
         """Demarre le glisser-deposer du fichier de l'artefact.
 
-        Le fichier est propose comme URL locale (compris par l'explorateur
-        Windows et par les zones de depot de l'application). Quelle que soit
-        la maniere dont la cible le recoit (move ou copy), l'artefact est
-        ensuite retire du plateau : il ne doit vivre qu'a UN seul endroit.
+        Le builder Phase E produit les MIME compatibles. La négociation Qt ne
+        déclenche ici aucune mutation du store ni du fichier.
         """
-        path = artifact_file_path(self.artifact)
-        if not path or not os.path.isfile(path):
+        drag_data = ArtifactDragBuilder().build(self.artifact)
+        if drag_data is None:
             return
         drag = QDrag(self)
-        mime = QMimeData()
-        store = ensure_lab_artifact_store(self.app_context) if self.app_context is not None else None
-        if store is not None:
-            store.attach_mime_data(mime, self.artifact.artifact_id)
-        else:
-            mime.setUrls([QUrl.fromLocalFile(path)])
-        descriptor = DragPayload(
-            kind=DragKind.ARTIFACT,
-            items=(DragItem(
-                item_id=str(self.artifact.artifact_id),
-                path=path,
-                display_name=str(self.artifact.display_name or os.path.basename(path)),
-                duration=float(self.artifact.duration) if self.artifact.duration is not None else None,
-            ),),
-            source_id=f"artifact:{self.artifact.artifact_id}",
-            source_module="artifacts",
-            status=MaterialStatus.ARTIFACT,
-            provenance=DragProvenance(
-                str(self.artifact.source_path or path),
-                MaterialOperation.ARTIFACT_CREATION,
-            ),
-        )
-        attach_payload(mime, descriptor)
-        drag.setMimeData(mime)
-        drag.setPixmap(drag_preview_pixmap(descriptor))
-        with drag_session(descriptor):
-            result = drag.exec(Qt.DropAction.MoveAction | Qt.DropAction.CopyAction)
-        if result == Qt.DropAction.MoveAction:
-            # La cible a déplacé le fichier elle-même — source déjà supprimée.
-            self.removeRequested.emit(self.artifact.artifact_id, False)
-        elif result == Qt.DropAction.CopyAction:
-            # La cible a copié le fichier → on supprime la source pour garantir
-            # la sémantique "déplacer" (l'artefact ne vit qu'à un seul endroit).
-            self.removeRequested.emit(self.artifact.artifact_id, True)
+        drag.setMimeData(drag_data.mime)
+        drag.setPixmap(drag_preview_pixmap(drag_data.payload))
+        with drag_session(drag_data.payload):
+            # Une action Qt décrit la négociation OS, jamais l'autorisation
+            # métier de retirer l'artefact. Seul le Bin finalise MOVE_TO_BIN.
+            drag.exec(Qt.DropAction.MoveAction | Qt.DropAction.CopyAction)
 
 
 # ======================================================================
@@ -454,15 +469,23 @@ class ArtifactTrayWidget(QWidget):
         self._rows: dict[str, tuple[QListWidgetItem, ArtifactTrayRow]] = {}
         self._expanded = True
         self._build_ui()
+        self._update_count()
+        self._update_content_visibility()
         self._drop_target_id = f"artifacts:{id(self)}"
         drag_controller().register_target(
             self._drop_target_id, self.list_widget.viewport(),
             self._drop_acceptance,
         )
-        self._preview_timer = QTimer(self)
-        self._preview_timer.setInterval(100)
-        self._preview_timer.timeout.connect(self._sync_preview_state)
-        self._preview_timer.start()
+        self._preview_controller = ensure_artifact_preview(self.app_context)
+        self._preview_owner_id = f"artifact-tray:{id(self)}"
+        self._preview_controller.attach_renderer(
+            self._preview_owner_id,
+            self,
+            active=self._on_preview_active,
+            position=self._on_preview_position,
+            state=self._on_preview_state,
+            stopped=self._on_preview_stopped,
+        )
         theme.manager.themeChanged.connect(lambda *_: self._apply_styles())
 
     def _build_ui(self) -> None:
@@ -510,13 +533,22 @@ class ArtifactTrayWidget(QWidget):
         self.list_widget.installEventFilter(self)
         self.list_widget.viewport().installEventFilter(self)
 
+        self.empty_label = QLabel(
+            "Aucun artefact\n\nGlissez ici un sample ou envoyez\nun résultat depuis un module."
+        )
+        self.empty_label.setObjectName("ArtifactEmptyState")
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_label.setAcceptDrops(True)
+        self.empty_label.installEventFilter(self)
+
         layout.addLayout(header)
         layout.addWidget(self.list_widget, 1)
+        layout.addWidget(self.empty_label, 1)
 
         self._apply_styles()
 
     def eventFilter(self, watched, event):
-        if watched in {self.list_widget, self.list_widget.viewport()}:
+        if watched in {self.list_widget, self.list_widget.viewport(), self.empty_label}:
             if event.type() == QEvent.Type.DragEnter:
                 return self._handle_drag_enter(event)
             if event.type() == QEvent.Type.DragMove:
@@ -547,8 +579,13 @@ class ArtifactTrayWidget(QWidget):
 
     def _toggle_expand(self) -> None:
         self._expanded = not self._expanded
-        self.list_widget.setVisible(self._expanded)
+        self._update_content_visibility()
         self.toggle_btn.setText("▼" if self._expanded else "▶")
+
+    def _update_content_visibility(self) -> None:
+        has_rows = bool(self._rows)
+        self.list_widget.setVisible(self._expanded and has_rows)
+        self.empty_label.setVisible(self._expanded and not has_rows)
 
     # ------------------------------------------------------------------
     # Gestion des artefacts
@@ -564,7 +601,7 @@ class ArtifactTrayWidget(QWidget):
             row.openRequested.connect(self.openArtifactRequested.emit)
             row.seekRequested.connect(self._on_seek_requested)
             row.removeRequested.connect(self._on_remove_requested)
-            item.setSizeHint(QSize(0, row.sizeHint().height()))
+            item.setSizeHint(QSize(0, ArtifactTrayRow.CARD_HEIGHT))
             self.list_widget.addItem(item)
             self.list_widget.setItemWidget(item, row)
             self._rows[artifact.artifact_id] = (item, row)
@@ -572,8 +609,9 @@ class ArtifactTrayWidget(QWidget):
             item, row = row_data
             row.artifact = artifact
             row.refresh()
-            item.setSizeHint(QSize(0, row.sizeHint().height()))
+            item.setSizeHint(QSize(0, ArtifactTrayRow.CARD_HEIGHT))
         self._update_count()
+        self._update_content_visibility()
         self._sync_preview_state()
 
     def set_artifacts(self, artifacts: list[LabArtifact]) -> None:
@@ -583,6 +621,7 @@ class ArtifactTrayWidget(QWidget):
         for artifact in artifacts:
             self.upsert_artifact(artifact)
         self._update_count()
+        self._update_content_visibility()
 
     def artifact(self, artifact_id: str) -> LabArtifact | None:
         """Retrouve la fiche d'un artefact affiche (None si absent)."""
@@ -598,6 +637,7 @@ class ArtifactTrayWidget(QWidget):
             if row_idx >= 0:
                 self.list_widget.takeItem(row_idx)
         self._update_count()
+        self._update_content_visibility()
 
     # ------------------------------------------------------------------
     # Suppression
@@ -640,7 +680,15 @@ class ArtifactTrayWidget(QWidget):
         store = ensure_lab_artifact_store(self.app_context) if self.app_context is not None else None
         if store is None:
             return False
-        imported = store.import_paths(paths, origin="artifact_tray_drop")
+        payload = payload_from_mime(event.mimeData())
+        if payload is not None and event.mimeData().hasFormat(
+            "application/x-samplerod-drag-v1"
+        ):
+            imported = list(ArtifactCreationService(store).from_drag_payload(
+                payload, resolved_paths=paths, origin="artifact_tray_drop",
+            ).artifacts)
+        else:
+            imported = store.import_paths(paths, origin="artifact_tray_drop")
         if not imported:
             return False
         event.acceptProposedAction()
@@ -678,88 +726,50 @@ class ArtifactTrayWidget(QWidget):
     # Lecture
 
     def _toggle_preview(self, artifact_id: str) -> None:
-        """Lance/pause l'ecoute d'un artefact via le lecteur partage.
-
-        Le lecteur identifie les sons par un id numerique : les artefacts
-        n'en ayant pas, on en derive un (stable) du hash de leur id texte.
-        Si un autre artefact joue deja, on l'arrete d'abord.
-        """
+        """Adaptateur historique vers l'autorité de preview de session."""
         artifact = self.artifact(artifact_id)
-        if artifact is None:
-            return
-        path = artifact_file_path(artifact)
-        if not path or not os.path.isfile(path):
-            return
-
-        player = self.app_context.audio_player
-        sample_id = hash(("artifact", artifact_id)) & 0x7FFFFFFF
-
-        # Si un autre artefact tourne, on le coupe d'abord
-        if player.is_playing and player.current_sample_path:
-            current = os.path.normcase(os.path.normpath(player.current_sample_path))
-            this = os.path.normcase(os.path.normpath(path))
-            if current != this:
-                try:
-                    player.clear_audio()
-                except Exception:
-                    pass
-
-        duration = float(artifact.duration or 0.0)
-        if duration <= 0:
-            try:
-                duration = float(get_audio_duration(path))
-            except Exception:
-                duration = 0.0
-
-        player.toggle_play(sample_id, path, duration)
-        self._sync_preview_state()
+        if artifact is not None:
+            self._preview_controller.play_pause(artifact)
 
     def _on_seek_requested(self, artifact_id: str, pos_ms: float) -> None:
         """Saute a la position demandee (drag du slider d'une ligne)."""
         artifact = self.artifact(artifact_id)
         if artifact is None:
             return
-        path = artifact_file_path(artifact)
-        if not path or not os.path.isfile(path):
-            return
-        sample_id = hash(("artifact", artifact_id)) & 0x7FFFFFFF
-        duration = float(artifact.duration or 0.0)
-        if duration <= 0:
-            return
-        try:
-            self.app_context.audio_player.seek_position(sample_id, path, duration, pos_ms)
-        except Exception:
-            pass
-        self._sync_preview_state()
+        self._preview_controller.seek(artifact, int(pos_ms))
 
     def _is_playing(self, artifact: LabArtifact) -> bool:
         """Vrai si le lecteur partage joue actuellement CE fichier."""
-        path = artifact_file_path(artifact)
-        if not path:
-            return False
-        player = self.app_context.audio_player
-        if not player.is_playing:
-            return False
-        current = os.path.normcase(os.path.normpath(player.current_sample_path or ""))
-        return current == os.path.normcase(os.path.normpath(path))
+        return self._preview_controller.is_active(artifact) and bool(
+            getattr(self.app_context.audio_player, "is_playing", False)
+        )
 
     def _sync_preview_state(self) -> None:
-        """Synchronise toutes les lignes avec le lecteur (appele 10x/s)."""
-        player = self.app_context.audio_player
-        pos_ms = -1.0
-        try:
-            if player.is_playing and not getattr(player, "is_paused", False):
-                raw = player.get_position()
-                if raw >= 0:
-                    pos_ms = float(raw)
-        except Exception:
-            pass
+        """Adaptateur historique : le polling appartient désormais au contrôleur."""
+        self._preview_controller.sync_now()
 
+    def _on_preview_active(self, artifact) -> None:
         for _, row in self._rows.values():
-            is_playing = self._is_playing(row.artifact)
-            row.set_playing(is_playing)
-            if is_playing and pos_ms >= 0:
+            active = bool(artifact is not None and self._preview_controller.is_active(row.artifact))
+            row.set_preview_state(active, active and bool(
+                getattr(self.app_context.audio_player, "is_playing", False)
+            ), active and bool(getattr(self.app_context.audio_player, "is_paused", False)))
+
+    def _on_preview_position(self, artifact, pos_ms: int) -> None:
+        if artifact is None:
+            return
+        for _, row in self._rows.values():
+            if self._preview_controller.is_active(row.artifact):
                 row.update_position(pos_ms)
+
+    def _on_preview_state(self, artifact, playing: bool, paused: bool) -> None:
+        for _, row in self._rows.values():
+            active = bool(artifact is not None and self._preview_controller.is_active(row.artifact))
+            row.set_preview_state(active, bool(active and playing), bool(active and paused))
+
+    def _on_preview_stopped(self, _artifact) -> None:
+        for _, row in self._rows.values():
+            row.set_preview_state(False, False, False)
 
     # ------------------------------------------------------------------
     # Compteur
@@ -819,19 +829,18 @@ class ArtifactTrayWidget(QWidget):
             QWidget#ArtifactTrayRow:hover {{
                 border-color: {p.BORDER_LIGHT};
             }}
-            QLabel#ArtifactKind {{
-                color: {p.WARNING};
-                font-size: 9px;
-                font-weight: 700;
-                padding: 1px 5px;
-                background: {p.BG_DARK};
-                border: 1px solid {p.BORDER};
-                border-radius: 6px;
+            QWidget#ArtifactTrayRow[previewActive="true"] {{
+                border-left: 2px solid {p.ACCENT};
+                background: {p.BG_HOVER};
             }}
             QLabel#ArtifactName {{
                 color: {p.TEXT};
                 font-size: 12px;
-                font-weight: 500;
+                font-weight: 600;
+            }}
+            QLabel#ArtifactSecondary {{
+                color: {p.TEXT_MUTED};
+                font-size: 10px;
             }}
             QLabel#ArtifactTime {{
                 color: {p.TEXT_MUTED};
@@ -854,18 +863,22 @@ class ArtifactTrayWidget(QWidget):
                 color: {p.TEXT_MUTED};
                 border-color: {p.BORDER_LIGHT};
             }}
-            QPushButton#ArtifactDeleteBtn {{
+            QToolButton#ArtifactMenuBtn {{
                 background: transparent;
                 color: {p.TEXT_MUTED};
                 border: none;
-                border-radius: 9px;
-                font-size: 9px;
-                font-weight: 700;
+                border-radius: 12px;
+                font-size: 16px;
                 padding: 0;
             }}
-            QPushButton#ArtifactDeleteBtn:hover {{
-                background: {p.ERROR};
-                color: #ffffff;
+            QToolButton#ArtifactMenuBtn:hover {{
+                background: {p.BG_HOVER};
+                color: {p.TEXT};
+            }}
+            QLabel#ArtifactEmptyState {{
+                color: {p.TEXT_MUTED};
+                font-size: 11px;
+                background: transparent;
             }}
             QSlider#ArtifactSlider {{
                 height: 14px;

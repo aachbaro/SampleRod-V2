@@ -54,7 +54,8 @@ from .audio_drop import (
     has_supported_audio_drop,
     resolve_audio_drop_paths,
 )
-from .lab_artifact import LabArtifact
+from .lab_artifact import ArtifactFileDurability, LabArtifact
+from .artifacts.creation import ArtifactCreationRequest, ArtifactCreationService
 
 
 def _fmt_ms(ms: float) -> str:
@@ -586,7 +587,7 @@ class StemSessionWidget(QWidget):
             duration = float(metadata.duration or 0.0)
         except Exception:
             duration = 0.0
-        artifact = LabArtifact(
+        artifact = ArtifactCreationService().create(ArtifactCreationRequest(
             artifact_id=f"stemmix::{path}",
             kind="stem",
             display_name=f"mix ({Path(self.source_path).stem})",
@@ -597,7 +598,8 @@ class StemSessionWidget(QWidget):
             origin="stem_mixer",
             operation="stem_mixdown",
             metadata={"workspace_dir": self._stem_dir},
-        )
+            file_durability=ArtifactFileDurability.TEMPORARY,
+        )).artifact
         self.artifactRequested.emit(artifact)
 
     def _path_for_sample_id(self, sample_id: int) -> str | None:

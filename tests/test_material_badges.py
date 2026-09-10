@@ -52,11 +52,12 @@ class MaterialBadgeTests(unittest.TestCase):
         row.setFixedWidth(240)
         row._update_compact_layout()
         self.app.processEvents()
-        self.assertFalse(row.slider.isVisible())
+        self.assertTrue(row.slider.isVisible())
         self.assertFalse(row.time_label.isVisible())
         self.assertTrue(row.play_button.isVisible())
-        self.assertTrue(row.kind_label.isVisible())
-        self.assertTrue(row.delete_button.isVisible())
+        self.assertTrue(row.secondary_label.isVisible())
+        self.assertTrue(row.menu_button.isVisible())
+        self.assertFalse(hasattr(row, "delete_button"))
         row.close()
 
 

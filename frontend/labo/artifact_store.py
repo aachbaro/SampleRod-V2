@@ -52,36 +52,15 @@ class LabArtifactStore(QObject):
         self.artifactUpserted.emit(artifact)
 
     def import_paths(self, paths: list[str], *, origin: str = "manual_drop") -> list[LabArtifact]:
-        imported: list[LabArtifact] = []
-        for raw_path in paths:
-            path = os.path.normpath(os.path.abspath(str(raw_path or "")))
-            if not path or not os.path.isfile(path):
-                continue
+        # Façade historique conservée : la création sémantique vit désormais
+        # dans le service, tandis que ce store reste l'autorité de session.
+        from .artifacts.creation import ArtifactCreationService
 
-            existing = self._find_artifact_by_path(path)
-            if existing is not None:
-                imported.append(existing)
-                self.upsert(existing)
-                continue
-
-            try:
-                duration = float(get_audio_duration(path))
-            except Exception:
-                duration = 0.0
-
-            artifact = LabArtifact(
-                artifact_id=uuid.uuid4().hex,
-                kind="current_file",
-                display_name=self._import_display_name(path),
-                source_path=path,
-                duration=duration,
-                persisted=True,
-                origin=origin,
-                operation="manual_drop",
-            )
-            imported.append(artifact)
-            self.upsert(artifact)
-        return imported
+        return list(
+            ArtifactCreationService(self)
+            .from_legacy_paths(paths, origin=origin)
+            .artifacts
+        )
 
     def _import_display_name(self, path: str) -> str:
         """Produit un libellé humain, enrichi par la provenance si elle existe."""
@@ -111,55 +90,25 @@ class LabArtifactStore(QObject):
         return human_material_base(path)
 
     def rename_artifact(self, artifact_id: str, new_name: str) -> bool:
-        artifact = self.artifact(artifact_id)
-        if artifact is None:
-            return False
+        from .artifacts.mutations import ensure_artifact_mutations
 
-        new_name = str(new_name or "").strip()
-        if not new_name:
-            return False
-        if new_name == artifact.display_name:
-            return True
-
-        active_path = artifact_file_path(artifact)
-        old_active_path = active_path
-        self._stop_preview_if_needed(artifact)
-
-        if artifact.temp_path and os.path.isfile(artifact.temp_path):
-            new_path = self._rename_filesystem_path(artifact.temp_path, new_name)
-            if not new_path:
-                return False
-            artifact.temp_path = new_path
-        elif active_path and os.path.isfile(active_path):
-            success, _error = self.app_context.sample_store.rename_by_path(active_path, new_name)
-            if not success:
-                return False
-            base_dir = os.path.dirname(active_path)
-            ext = os.path.splitext(active_path)[1]
-            artifact.source_path = os.path.normpath(os.path.join(base_dir, f"{new_name}{ext}"))
-
-        artifact.display_name = new_name
-        saved_path = str(artifact.metadata.get("saved_path", "") or "")
-        if saved_path and old_active_path and os.path.normcase(os.path.normpath(saved_path)) == os.path.normcase(os.path.normpath(old_active_path)):
-            artifact.metadata["saved_path"] = artifact_file_path(artifact)
-
-        self.upsert(artifact)
-        new_active_path = artifact_file_path(artifact)
-        if old_active_path and new_active_path and old_active_path != new_active_path:
-            self.artifactFileRenamed.emit(artifact.artifact_id, old_active_path, new_active_path)
-        return True
+        return ensure_artifact_mutations(self.app_context, self).rename_display(
+            artifact_id, new_name,
+        ).ok
 
     def remove(self, artifact_id: str, delete_from_disk: bool = False) -> bool:
+        from .artifacts.mutations import ensure_artifact_mutations
+
+        return ensure_artifact_mutations(self.app_context, self).remove_from_tray(
+            artifact_id, cleanup_owned_temp=bool(delete_from_disk),
+        ).ok
+
+    def _remove_record(self, artifact_id: str) -> LabArtifact | None:
+        """Primitive store sans filesystem, réservée au service de mutation."""
         artifact = self._artifacts.pop(str(artifact_id or ""), None)
-        if artifact is None:
-            return False
-
-        self._stop_preview_if_needed(artifact)
-        if delete_from_disk:
-            self._delete_artifact_file(artifact)
-
-        self.artifactRemoved.emit(artifact.artifact_id)
-        return True
+        if artifact is not None:
+            self.artifactRemoved.emit(artifact.artifact_id)
+        return artifact
 
     def default_export_dir(self, artifact: LabArtifact) -> str:
         last_dir = self._settings.value("labo_last_artifact_dir", "", type=str)
@@ -179,28 +128,11 @@ class LabArtifactStore(QObject):
         return os.path.expanduser("~")
 
     def save_to_directory(self, artifact_id: str, target_dir: str) -> str | None:
-        artifact = self.artifact(artifact_id)
-        source_path = artifact_file_path(artifact) if artifact is not None else ""
-        if artifact is None or not source_path or not os.path.isfile(source_path):
-            return None
+        from .artifacts.mutations import ensure_artifact_mutations
 
-        target_dir = os.path.normpath(os.path.abspath(target_dir))
-        if not os.path.isdir(target_dir):
-            return None
-
-        self._settings.setValue("labo_last_artifact_dir", target_dir)
-
-        target_path = self._unique_target_path(
-            target_dir,
-            build_artifact_filename(artifact),
-        )
-        shutil.copy2(source_path, target_path)
-        self.app_context.sample_store.add(target_path)
-
-        artifact.persisted = True
-        artifact.metadata["saved_path"] = target_path
-        self.upsert(artifact)
-        return target_path
+        return ensure_artifact_mutations(self.app_context, self).save_as(
+            artifact_id, target_dir,
+        ).copied_path
 
     def attach_mime_data(self, mime: QMimeData, artifact_id: str) -> bool:
         artifact_id = str(artifact_id or "").strip()
@@ -255,6 +187,13 @@ class LabArtifactStore(QObject):
             index += 1
 
     def _stop_preview_if_needed(self, artifact: LabArtifact) -> None:
+        # Adaptateur transitoire : les mutations historiques restent ici
+        # jusqu'en Phase D, mais l'autorité de preview est déjà centralisée.
+        from .artifacts.preview import ensure_artifact_preview
+
+        controller = ensure_artifact_preview(self.app_context)
+        if controller.interrupt_for_mutation(artifact):
+            return
         path = artifact_file_path(artifact)
         if not path:
             return

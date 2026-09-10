@@ -76,6 +76,9 @@ from PySide6.QtWidgets import (
 
 from backend.services.audio_metadata import is_audio_file, normalize_audio_path
 from frontend.labo.artifact_store import ensure_lab_artifact_store
+from frontend.labo.artifacts.mutations import (
+    ArtifactMutationResult, ArtifactMutationStatus, ensure_artifact_mutations,
+)
 from frontend.ui import IconButton, make_flow_container
 from frontend.right_panel.composer.composer_dnd import has_sample_card, parse_sample_card_mime
 from frontend.styles import theme
@@ -237,6 +240,7 @@ class LaboBinsPanel(QWidget):
     openInReserveRequested = Signal(str)
     reserveRefreshRequested = Signal()
     sourcePathsMoved = Signal(object)
+    artifactMoveCompleted = Signal(object)
 
     def __init__(self, app_context, settings, parent=None):
         super().__init__(parent)
@@ -245,6 +249,13 @@ class LaboBinsPanel(QWidget):
         self._qs = settings
         self._bins: list[LaboBin] = []
         self._chip_widgets: dict[str, BinChip] = {}
+        self._pending_indexed_artifact_moves: dict[int, tuple[str, str, str]] = {}
+        moved_signal = getattr(self.sample_store, "sampleMoved", None)
+        if moved_signal is not None:
+            moved_signal.connect(self._on_indexed_artifact_moved)
+        failed_signal = getattr(self.sample_store, "sampleMoveFailed", None)
+        if failed_signal is not None:
+            failed_signal.connect(self._on_indexed_artifact_move_failed)
         self._build_ui()
         self._load_bins()
         theme.manager.themeChanged.connect(lambda *_args: self._apply_styles())
@@ -427,6 +438,13 @@ class LaboBinsPanel(QWidget):
         changed = False
         moved_source_paths: list[str] = []
 
+        # ── Artefact : seul protocole destructif explicite MOVE_TO_BIN ────
+        artifact_store = ensure_lab_artifact_store(self.app_context, self)
+        artifact_ids = artifact_store.artifact_ids_from_mime(mime)
+        if artifact_ids:
+            self._move_artifact_to_bin(artifact_ids[0], bin_data)
+            return
+
         # ── Slice depuis la marker list (audio numpy brut) ─────────────────
         if mime.hasFormat(_MIME_SLICE):
             try:
@@ -455,7 +473,6 @@ class LaboBinsPanel(QWidget):
             if changed:
                 return
 
-        artifact_store = ensure_lab_artifact_store(self.app_context, self)
         artifact_paths = artifact_store.paths_from_mime(mime)
         if artifact_paths and not mime.hasUrls():
             for src in artifact_paths:
@@ -497,6 +514,104 @@ class LaboBinsPanel(QWidget):
 
         if moved_source_paths:
             self.sourcePathsMoved.emit(list(moved_source_paths))
+
+    def _move_artifact_to_bin(self, artifact_id: str, bin_data: LaboBin) -> None:
+        store = ensure_lab_artifact_store(self.app_context, self)
+        mutations = ensure_artifact_mutations(self.app_context, store)
+        prepared = mutations.prepare_move_to_bin(artifact_id)
+        if not prepared.ok or not prepared.old_path:
+            self.artifactMoveCompleted.emit(prepared)
+            return
+        old_path = normalize_audio_path(prepared.old_path)
+        tracked = next(
+            (sample for sample in self.sample_store.get_cached()
+             if normalize_audio_path(str(getattr(sample, "path", "") or "")) == old_path),
+            None,
+        )
+        if tracked is not None:
+            target_path = normalize_audio_path(os.path.join(bin_data.path, os.path.basename(old_path)))
+            if os.path.exists(target_path):
+                self.artifactMoveCompleted.emit(ArtifactMutationResult(
+                    ArtifactMutationStatus.FAILED, artifact=prepared.artifact,
+                    old_path=old_path, new_path=target_path,
+                    message="Un fichier du même nom existe déjà dans ce Bin.",
+                ))
+                return
+            try:
+                accepted = bool(self.sample_store.move(int(tracked.id), bin_data.path))
+            except Exception as exc:
+                accepted = False
+                message = str(exc)
+            else:
+                message = "Le déplacement indexé n'a pas été accepté."
+            if not accepted:
+                self.artifactMoveCompleted.emit(ArtifactMutationResult(
+                    ArtifactMutationStatus.FAILED, artifact=prepared.artifact,
+                    old_path=old_path, new_path=target_path, message=message,
+                ))
+                return
+            self._pending_indexed_artifact_moves[int(tracked.id)] = (
+                artifact_id, old_path, target_path,
+            )
+            return
+
+        target_path = self._unique_target_path(bin_data.path, os.path.basename(old_path))
+        try:
+            shutil.move(old_path, target_path)
+        except Exception as exc:
+            self.artifactMoveCompleted.emit(ArtifactMutationResult(
+                ArtifactMutationStatus.FAILED, artifact=prepared.artifact,
+                old_path=old_path, new_path=target_path, message=str(exc),
+            ))
+            return
+        result = mutations.complete_move_to_bin(artifact_id, old_path, target_path)
+        if not result.ok and os.path.isfile(target_path) and not os.path.exists(old_path):
+            try:
+                shutil.move(target_path, old_path)
+            except Exception as exc:
+                result = ArtifactMutationResult(
+                    ArtifactMutationStatus.FAILED, artifact=prepared.artifact,
+                    old_path=old_path, new_path=target_path,
+                    message=f"Finalisation impossible et rollback impossible : {exc}",
+                )
+        self.artifactMoveCompleted.emit(result)
+        if result.ok:
+            self.sourcePathsMoved.emit([old_path])
+
+    def _on_indexed_artifact_moved(self, sample_id: int, target_folder: str) -> None:
+        pending = self._pending_indexed_artifact_moves.pop(int(sample_id), None)
+        if pending is None:
+            return
+        artifact_id, old_path, expected_path = pending
+        tracked = next(
+            (sample for sample in self.sample_store.get_cached()
+             if int(getattr(sample, "id", -1)) == int(sample_id)),
+            None,
+        )
+        new_path = normalize_audio_path(str(getattr(tracked, "path", "") or ""))
+        if not new_path:
+            new_path = normalize_audio_path(
+                os.path.join(target_folder, os.path.basename(expected_path))
+            )
+        store = ensure_lab_artifact_store(self.app_context, self)
+        result = ensure_artifact_mutations(
+            self.app_context, store,
+        ).complete_move_to_bin(artifact_id, old_path, new_path)
+        self.artifactMoveCompleted.emit(result)
+
+    def _on_indexed_artifact_move_failed(self, sample_id: int, message: str) -> None:
+        pending = self._pending_indexed_artifact_moves.pop(int(sample_id), None)
+        if pending is None:
+            return
+        artifact_id, old_path, expected_path = pending
+        store = ensure_lab_artifact_store(self.app_context, self)
+        self.artifactMoveCompleted.emit(ArtifactMutationResult(
+            ArtifactMutationStatus.FAILED,
+            artifact=store.artifact(artifact_id),
+            old_path=old_path,
+            new_path=expected_path,
+            message=str(message or "Le déplacement indexé a échoué."),
+        ))
 
     @staticmethod
     def _unique_target_path(folder: str, filename: str) -> str:

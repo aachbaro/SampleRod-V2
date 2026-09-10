@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from frontend.custom_widgets import SaveWaveformDialog
 from backend.services.notification_service import NotificationType
+from backend.services.playback_mutation_guard import release_playback_for_mutation
 
 
 class WaveformSaveController:
@@ -60,6 +61,15 @@ class WaveformSaveController:
             target = orig
         else:
             target = os.path.join(folder, new_name + ext)
+
+        # Le fichier peut être encore chargé par le preview global (pygame),
+        # notamment après un drag depuis la Réserve ou les Artefacts. Sous
+        # Windows, il faut le décharger avant que soundfile puisse l'écraser.
+        release_playback_for_mutation(
+            w.app_context,
+            path=orig,
+            local_stop=w.playback.stop_audio,
+        )
 
         try:
             sf.write(target, w.waveform_data, w.sample_rate)

@@ -59,6 +59,7 @@ from frontend.right_panel.composer.composer_widget import SampleComposerWidget
 from frontend.styles import theme
 
 from .artifact_store import ensure_lab_artifact_store
+from .artifacts.mutations import ensure_artifact_mutations
 from .artifact_tray import ArtifactTrayWidget
 from .bins_panel import LaboBinsPanel
 from .break_widget import BreakWidget
@@ -224,7 +225,9 @@ class LaboWidget(QWidget):
         if not target_dir:
             return
 
-        self.artifact_store.save_to_directory(artifact_id, target_dir)
+        ensure_artifact_mutations(self.app_context, self.artifact_store).save_as(
+            artifact_id, target_dir,
+        )
 
     def _open_artifact_in_waveform(self, artifact_id: str) -> None:
         """Recharge le fichier d'un artefact dans l'editeur Waveform."""

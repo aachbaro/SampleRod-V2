@@ -12,7 +12,8 @@ from __future__ import annotations
 import uuid
 
 from backend.services.drum_analysis_service import DEFAULT_PATTERN_TAIL_MODE
-from frontend.labo.lab_artifact import LabArtifact
+from frontend.labo.lab_artifact import ArtifactFileDurability
+from frontend.labo.artifacts.creation import ArtifactCreationRequest, ArtifactCreationService
 
 
 class BreakGeneratorExportController:
@@ -99,7 +100,7 @@ class BreakGeneratorExportController:
             f"step {start_step}" if start_step == end_step else f"steps {start_step}-{end_step}"
         )
         display_name = f"{payload.display_name} [{span}]"
-        artifact = LabArtifact(
+        artifact = ArtifactCreationService().create(ArtifactCreationRequest(
             artifact_id=uuid.uuid4().hex,
             kind="break_pattern",
             display_name=display_name,
@@ -118,7 +119,8 @@ class BreakGeneratorExportController:
                 "start_step": int(start_step),
                 "end_step": int(end_step),
             },
-        )
+            file_durability=ArtifactFileDurability.TEMPORARY,
+        )).artifact
         self.widget.artifactCreated.emit(artifact)
         self.widget.statusChanged.emit(f"Artefact genere: {display_name}")
 
@@ -147,7 +149,7 @@ class BreakGeneratorExportController:
         elif self.widget._render_request_mode == "artifact_range":
             self._emit_range_artifact(payload)
         else:
-            artifact = LabArtifact(
+            artifact = ArtifactCreationService().create(ArtifactCreationRequest(
                 artifact_id=uuid.uuid4().hex,
                 kind="break_pattern",
                 display_name=payload.display_name,
@@ -165,7 +167,8 @@ class BreakGeneratorExportController:
                     "bars": payload.bars,
                     "event_count": int(getattr(payload.pattern, "event_count", 0) or 0),
                 },
-            )
+                file_durability=ArtifactFileDurability.TEMPORARY,
+            )).artifact
             self.widget.artifactCreated.emit(artifact)
             self.widget.statusChanged.emit(f"Artefact genere: {payload.display_name}")
         self.widget._render_request_mode = None

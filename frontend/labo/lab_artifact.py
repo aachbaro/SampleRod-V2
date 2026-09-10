@@ -29,9 +29,17 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any, Literal
 
 LabArtifactKind = Literal["slice", "current_file", "stem", "break_preview", "break_pattern"]
+
+
+class ArtifactFileDurability(StrEnum):
+    """Nature du fichier actif, indépendante de sa présence dans le plateau."""
+
+    TEMPORARY = "temporary"
+    DURABLE = "durable"
 
 
 @dataclass(slots=True)
@@ -52,6 +60,22 @@ class LabArtifact:
     operation: str = ""
     sample_rate: int | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    file_durability: ArtifactFileDurability | None = None
+
+    @property
+    def effective_file_durability(self) -> ArtifactFileDurability:
+        """Durabilité explicite ou inférence des fiches historiques.
+
+        Cette valeur décrit l'ownership présumé. Elle ne constitue jamais, à
+        elle seule, une autorisation de supprimer un fichier.
+        """
+        if self.file_durability is not None:
+            return ArtifactFileDurability(self.file_durability)
+        return (
+            ArtifactFileDurability.TEMPORARY
+            if self.temp_path
+            else ArtifactFileDurability.DURABLE
+        )
 
 
 def artifact_kind_label(kind: LabArtifactKind) -> str:

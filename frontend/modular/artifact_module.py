@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QFileDialog, QVBoxLayout, QWidget
 
 from frontend.labo.artifact_store import ensure_lab_artifact_store
 from frontend.labo.artifact_tray import ArtifactTrayWidget
+from frontend.labo.artifacts.mutations import ensure_artifact_mutations
 from frontend.labo.lab_artifact import artifact_file_path
 
 
@@ -49,7 +50,9 @@ class ArtifactModule(QWidget):
             self.artifact_store.default_export_dir(artifact),
         )
         if target_dir:
-            self.artifact_store.save_to_directory(artifact_id, target_dir)
+            ensure_artifact_mutations(self.app_context, self.artifact_store).save_as(
+                artifact_id, target_dir,
+            )
 
     def _open_artifact(self, artifact_id: str) -> None:
         artifact = self.artifact_store.artifact(artifact_id)

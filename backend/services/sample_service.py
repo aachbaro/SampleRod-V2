@@ -82,6 +82,7 @@ from backend.services.audio_metadata import get_audio_duration, normalize_audio_
 from backend.services.notification_service import NotificationType
 from backend.services.scale_analysis_service import ScaleAnalysisService
 from backend.services.material_naming import promoted_file_stem
+from backend.services.playback_mutation_guard import release_playback_for_mutation
 
 logger = logging.getLogger("sample_service")
 
@@ -152,6 +153,7 @@ class SampleService(QObject):
     sampleDeleted = Signal(int)
     sampleRenamed = Signal(int, str, str)
     sampleMoved = Signal(int, str)
+    sampleMoveFailed = Signal(int, str)
     sampleDurationChanged = Signal(int, float)
     sampleStartedNormalization = Signal(int)
     sampleFinishedNormalization = Signal(int)
@@ -275,6 +277,7 @@ class SampleService(QObject):
         source = normalize_audio_path(path)
         if not source or not os.path.isfile(source):
             return None
+        release_playback_for_mutation(self.app_context, path=source)
         # AppLocalDataLocation dépend de QApplication.applicationName(). En
         # développement il vaut parfois "python", ce qui produisait
         # AppData/Local/python/promoted_sources. Le segment SampleRod est ici
@@ -321,6 +324,9 @@ class SampleService(QObject):
         samp = self._get(sample_id)
         if not samp:
             return False
+        release_playback_for_mutation(
+            self.app_context, path=samp.path, sample_id=sample_id,
+        )
         logger.info("[SampleService][Perf] delete(%s) start", sample_id)
         total_start = perf_counter()
         delete_ms = 0.0
@@ -382,6 +388,7 @@ class SampleService(QObject):
 
         try:
             if os.path.isfile(file_path):
+                release_playback_for_mutation(self.app_context, path=file_path)
                 os.remove(file_path)
                 self.app_context.notifications.notify(
                     title="Sample supprime",
@@ -441,6 +448,9 @@ class SampleService(QObject):
             sample_id = samp.id
             old_path = samp.path
             try:
+                release_playback_for_mutation(
+                    self.app_context, path=old_path, sample_id=sample_id,
+                )
                 samp.rename(new_name)
                 samp.name = new_name
                 new_path = samp.path
@@ -468,6 +478,7 @@ class SampleService(QObject):
         new_filename = new_name.strip() + ext
         new_path = normalize_audio_path(os.path.join(folder, new_filename))
         try:
+            release_playback_for_mutation(self.app_context, path=file_path)
             os.rename(file_path, new_path)
             self.app_context.notifications.notify(
                 title="Fichier renomme",
@@ -494,6 +505,7 @@ class SampleService(QObject):
         try:
             if not os.path.isfile(file_path):
                 raise FileNotFoundError(file_path)
+            release_playback_for_mutation(self.app_context, path=file_path)
             os.makedirs(target_folder, exist_ok=True)
             shutil.move(file_path, os.path.join(target_folder, os.path.basename(file_path)))
             return True, None
@@ -526,29 +538,11 @@ class SampleService(QObject):
         notify_ms = 0.0
         emit_changed_ms = 0.0
 
-        player = self.app_context.audio_player
-        if hasattr(player, "is_playing_sample") and player.is_playing_sample(sample_id):
-            try:
-                import pygame
-                import time
-
-                # On attend (2 s max) que pygame libere vraiment le fichier.
-                step_start = perf_counter()
-                player.stop_playback()
-                start = time.time()
-                while pygame.mixer.music.get_busy():
-                    if time.time() - start > 2:
-                        raise RuntimeError("Impossible d'arreter la lecture")
-                    time.sleep(0.05)
-                stop_ms = (perf_counter() - step_start) * 1000.0
-            except Exception as exc:
-                self.app_context.notifications.notify(
-                    title="Erreur arret lecture",
-                    message=str(exc),
-                    type=NotificationType.ERROR,
-                )
-                logger.info("[SampleService] rename stop playback error: %s", exc)
-                return False
+        step_start = perf_counter()
+        release_playback_for_mutation(
+            self.app_context, path=old_path, sample_id=sample_id,
+        )
+        stop_ms = (perf_counter() - step_start) * 1000.0
 
         try:
             step_start = perf_counter()
@@ -614,14 +608,11 @@ class SampleService(QObject):
         logger.info("[SampleService][Perf] move(%s, %s) start", sample_id, target_folder)
         total_start = perf_counter()
         stop_ms = 0.0
-        player = self.app_context.audio_player
-        if getattr(player, "current_sample_id", -1) == sample_id:
-            try:
-                step_start = perf_counter()
-                player.clear_audio()
-                stop_ms = (perf_counter() - step_start) * 1000.0
-            except Exception:
-                pass
+        step_start = perf_counter()
+        release_playback_for_mutation(
+            self.app_context, path=samp.path, sample_id=sample_id,
+        )
+        stop_ms = (perf_counter() - step_start) * 1000.0
 
         thread = QThread(self)
         worker = _SampleMoveWorker(sample_id, target_folder)
@@ -750,6 +741,7 @@ class SampleService(QObject):
     @Slot(int, str)
     def _on_move_worker_failed(self, sample_id: int, error_msg: str) -> None:
         self._move_started_at.pop(int(sample_id), None)
+        self.sampleMoveFailed.emit(int(sample_id), str(error_msg))
         self.app_context.notifications.notify(
             title="Erreur deplacement",
             message=error_msg,
