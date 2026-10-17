@@ -93,10 +93,11 @@ class _SampleMoveWorker(QObject):
     succeeded = Signal(int, str, str, str, float)
     failed = Signal(int, str)
 
-    def __init__(self, sample_id: int, target_folder: str):
+    def __init__(self, sample_id: int, target_folder: str, target_filename: str | None = None):
         super().__init__()
         self.sample_id = int(sample_id)
         self.target_folder = normalize_audio_path(target_folder)
+        self.target_filename = target_filename
 
     @Slot()
     def run(self) -> None:
@@ -114,11 +115,15 @@ class _SampleMoveWorker(QObject):
                 raise RuntimeError("Chemin source introuvable")
 
             os.makedirs(self.target_folder, exist_ok=True)
-            basename = os.path.basename(old_path)
+            basename = self.target_filename or os.path.basename(old_path)
             new_path = normalize_audio_path(os.path.join(self.target_folder, basename))
+            if self.target_filename and os.path.exists(new_path):
+                raise RuntimeError("Un fichier du même nom existe déjà dans ce dossier.")
 
             shutil.move(old_path, new_path)
             inst.path = new_path
+            if self.target_filename:
+                inst.name = os.path.splitext(basename)[0]
             session.commit()
             self.succeeded.emit(
                 self.sample_id,
@@ -585,13 +590,18 @@ class SampleService(QObject):
                 emit_changed_ms,
             )
 
-    def move(self, sample_id: int, target_folder: str):
+    def move(self, sample_id: int, target_folder: str, *, target_filename: str | None = None):
         """Deplace le fichier d'un sample vers un autre dossier (drag and drop)."""
         samp = next((sample for sample in self._samples if sample.id == sample_id), None)
         if not samp:
             return False
         target_folder = normalize_audio_path(target_folder)
         if not target_folder:
+            return False
+        if target_filename is not None and (
+            not target_filename or os.path.basename(target_filename) != target_filename
+            or target_filename in {".", ".."}
+        ):
             return False
         current_folder = normalize_audio_path(os.path.dirname(getattr(samp, "path", "") or ""))
         if current_folder == target_folder:
@@ -615,7 +625,7 @@ class SampleService(QObject):
         stop_ms = (perf_counter() - step_start) * 1000.0
 
         thread = QThread(self)
-        worker = _SampleMoveWorker(sample_id, target_folder)
+        worker = _SampleMoveWorker(sample_id, target_folder, target_filename)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
         worker.succeeded.connect(self._on_move_worker_succeeded)
@@ -703,6 +713,8 @@ class SampleService(QObject):
         sample = self._get(sample_id)
         if sample is not None:
             sample.path = new_path
+            if os.path.basename(old_path) != os.path.basename(new_path):
+                sample.name = os.path.splitext(os.path.basename(new_path))[0]
 
         step_start = perf_counter()
         self.sampleMoved.emit(sample_id, target_folder)

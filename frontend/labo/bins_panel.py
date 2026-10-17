@@ -76,6 +76,7 @@ from PySide6.QtWidgets import (
 
 from backend.services.audio_metadata import is_audio_file, normalize_audio_path
 from frontend.labo.artifact_store import ensure_lab_artifact_store
+from frontend.labo.lab_artifact import build_artifact_filename
 from frontend.labo.artifacts.mutations import (
     ArtifactMutationResult, ArtifactMutationStatus, ensure_artifact_mutations,
 )
@@ -523,13 +524,16 @@ class LaboBinsPanel(QWidget):
             self.artifactMoveCompleted.emit(prepared)
             return
         old_path = normalize_audio_path(prepared.old_path)
+        filename = build_artifact_filename(
+            prepared.artifact, extension=os.path.splitext(old_path)[1] or ".wav",
+        )
         tracked = next(
             (sample for sample in self.sample_store.get_cached()
              if normalize_audio_path(str(getattr(sample, "path", "") or "")) == old_path),
             None,
         )
         if tracked is not None:
-            target_path = normalize_audio_path(os.path.join(bin_data.path, os.path.basename(old_path)))
+            target_path = normalize_audio_path(os.path.join(bin_data.path, filename))
             if os.path.exists(target_path):
                 self.artifactMoveCompleted.emit(ArtifactMutationResult(
                     ArtifactMutationStatus.FAILED, artifact=prepared.artifact,
@@ -538,7 +542,12 @@ class LaboBinsPanel(QWidget):
                 ))
                 return
             try:
-                accepted = bool(self.sample_store.move(int(tracked.id), bin_data.path))
+                if filename == os.path.basename(old_path):
+                    accepted = bool(self.sample_store.move(int(tracked.id), bin_data.path))
+                else:
+                    accepted = bool(self.sample_store.move(
+                        int(tracked.id), bin_data.path, target_filename=filename,
+                    ))
             except Exception as exc:
                 accepted = False
                 message = str(exc)
@@ -555,7 +564,7 @@ class LaboBinsPanel(QWidget):
             )
             return
 
-        target_path = self._unique_target_path(bin_data.path, os.path.basename(old_path))
+        target_path = self._unique_target_path(bin_data.path, filename)
         try:
             shutil.move(old_path, target_path)
         except Exception as exc:

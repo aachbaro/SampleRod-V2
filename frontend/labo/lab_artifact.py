@@ -109,6 +109,8 @@ def build_artifact_filename(artifact: LabArtifact, extension: str = ".wav") -> s
     absente. Si tout est vide, on retombe sur le type ("slice.wav").
     """
     base = artifact.display_name.strip() or artifact_kind_label(artifact.kind)
+    if base.lower().endswith(extension.lower()):
+        base = base[:-len(extension)]
     sanitized = "".join(ch if ch.isalnum() or ch in ("-", "_", " ") else "_" for ch in base)
     sanitized = "_".join(sanitized.split())
     if not sanitized:

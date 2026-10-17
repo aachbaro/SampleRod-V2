@@ -42,7 +42,7 @@ class ArtifactBinContractTests(unittest.TestCase):
             source = os.path.join(folder, "a.wav")
             with open(source, "wb") as handle: handle.write(b"x")
             context = _context(); store = LabArtifactStore(context); context.lab_artifact_store = store
-            artifact = LabArtifact("a", "slice", "A", source)
+            artifact = LabArtifact("a", "slice", "a", source)
             store.upsert(artifact)
             mime = QMimeData(); store.attach_mime_data(mime, "a")
             panel = self._panel(context, folder); moved = []
@@ -57,7 +57,7 @@ class ArtifactBinContractTests(unittest.TestCase):
             source = os.path.join(folder, "a.wav")
             with open(source, "wb") as handle: handle.write(b"new")
             context = _context(); store = LabArtifactStore(context); context.lab_artifact_store = store
-            store.upsert(LabArtifact("a", "slice", "A", source))
+            store.upsert(LabArtifact("a", "slice", "a", source))
             panel = self._panel(context, folder)
             existing = os.path.join(folder, "target", "a.wav")
             with open(existing, "wb") as handle: handle.write(b"old")
@@ -70,7 +70,7 @@ class ArtifactBinContractTests(unittest.TestCase):
     def test_missing_artifact_file_is_ignored(self):
         with tempfile.TemporaryDirectory() as folder:
             context = _context(); store = LabArtifactStore(context); context.lab_artifact_store = store
-            store.upsert(LabArtifact("a", "slice", "A", os.path.join(folder, "missing.wav")))
+            store.upsert(LabArtifact("a", "slice", "a", os.path.join(folder, "missing.wav")))
             panel = self._panel(context, folder); mime = QMimeData(); store.attach_mime_data(mime, "a")
             panel._on_move_here_requested("bin", mime)
             self.assertEqual(os.listdir(os.path.join(folder, "target")), [])
@@ -79,7 +79,7 @@ class ArtifactBinContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             source = os.path.join(folder, "a.wav"); open(source, "wb").close()
             context = _context(); store = LabArtifactStore(context); context.lab_artifact_store = store
-            artifact = LabArtifact("a", "slice", "A", source)
+            artifact = LabArtifact("a", "slice", "a", source)
             store.upsert(artifact)
             panel = self._panel(context, folder); moved = []; results = []
             panel.sourcePathsMoved.connect(lambda paths: moved.extend(paths))

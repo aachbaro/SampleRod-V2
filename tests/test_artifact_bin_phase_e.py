@@ -62,7 +62,7 @@ def _setup(folder, samples=()):
 
 def _artifact(path, *, artifact_id="a", durability=ArtifactFileDurability.TEMPORARY):
     return LabArtifact(
-        artifact_id, "slice", "A", "C:/source.wav", temp_path=path,
+        artifact_id, "slice", os.path.splitext(os.path.basename(path))[0], "C:/source.wav", temp_path=path,
         duration=1.0, origin="waveform_selection", file_durability=durability,
     )
 
@@ -70,6 +70,38 @@ def _artifact(path, *, artifact_id="a", durability=ArtifactFileDurability.TEMPOR
 class ArtifactBinPhaseETests(unittest.TestCase):
     @classmethod
     def setUpClass(cls): cls.app = QApplication.instance() or QApplication([])
+
+    def test_renamed_artifact_drop_uses_display_name_and_preserves_extension(self):
+        for extension in (".wav", ".flac"):
+            with self.subTest(extension=extension), tempfile.TemporaryDirectory() as folder:
+                source = os.path.join(folder, "samplerod_random123" + extension)
+                with open(source, "wb") as handle: handle.write(b"audio")
+                context, store, panel, target = _setup(folder)
+                artifact = _artifact(source); store.upsert(artifact)
+                ensure_artifact_mutations(context, store).rename_display("a", "Mon kick" + extension)
+                self.assertTrue(os.path.isfile(source))
+                existing = os.path.join(target, "Mon_kick" + extension)
+                with open(existing, "wb") as handle: handle.write(b"existing")
+                panel._on_move_here_requested("bin", ArtifactDragBuilder().build(artifact).mime)
+                with open(os.path.join(target, "Mon_kick_2" + extension), "rb") as handle:
+                    self.assertEqual(handle.read(), b"audio")
+                with open(existing, "rb") as handle: self.assertEqual(handle.read(), b"existing")
+                self.assertFalse(os.path.exists(source))
+                self.assertIsNone(store.artifact("a"))
+
+    def test_indexed_renamed_artifact_passes_filename_to_move(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = os.path.join(folder, "old.wav"); open(source, "wb").close()
+            tracked = SimpleNamespace(id=42, path=source)
+            context, store, panel, target = _setup(folder, [tracked])
+            artifact = _artifact(source); store.upsert(artifact)
+            ensure_artifact_mutations(context, store).rename_display("a", "Nouveau kick")
+            panel._on_move_here_requested("bin", ArtifactDragBuilder().build(artifact).mime)
+            context.sample_store.move.assert_called_once_with(42, target, target_filename="Nouveau_kick.wav")
+            moved = os.path.join(target, "Nouveau_kick.wav")
+            shutil.move(source, moved); tracked.path = moved
+            context.sample_store.sampleMoved.emit(42, target)
+            self.assertIsNone(store.artifact("a"))
 
     def test_nonindexed_move_success_removes_only_after_physical_success(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -89,7 +121,7 @@ class ArtifactBinPhaseETests(unittest.TestCase):
             source = os.path.join(folder, "durable.wav"); open(source, "wb").close()
             _, store, panel, target = _setup(folder)
             artifact = LabArtifact(
-                "durable", "current_file", "Durable", source, duration=1.0,
+                "durable", "current_file", "durable", source, duration=1.0,
                 file_durability=ArtifactFileDurability.DURABLE,
             )
             store.upsert(artifact)
