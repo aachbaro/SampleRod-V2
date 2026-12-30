@@ -46,7 +46,9 @@ import uuid
 import numpy as np
 import soundfile as sf
 from PySide6.QtCore import QEvent, QTimer, Qt, Signal
+from PySide6.QtGui import QPainter, QColor
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QHBoxLayout,
     QInputDialog,
@@ -69,6 +71,32 @@ from .waveform_tool_dnd import (
     has_supported_waveform_drop,
     resolve_waveform_drop_paths,
 )
+
+
+class _SampleTitleLabel(QLabel):
+    """One large native sample title with responsive middle ellipsis.
+
+    QLabel.text() retains the full filename for existing consumers; painting
+    alone is shortened to available space. This never imposes a file-length
+    minimum on the surrounding module or obscures the action buttons.
+    """
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setMinimumWidth(0)
+        self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+    def displayed_text(self):
+        return self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideMiddle,
+                                            max(0, self.contentsRect().width()))
+
+    def paintEvent(self, _event):  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        painter.setFont(self.font())
+        painter.setPen(QColor(theme.manager.p.TEXT))
+        painter.drawText(self.contentsRect(), self.alignment(), self.displayed_text())
+        painter.end()
 
 
 class WaveformToolWidget(QWidget):
@@ -117,10 +145,14 @@ class WaveformToolWidget(QWidget):
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(8)
 
+        app = QApplication.instance()
+        self._integrated_title = bool(app and app.property("samplerod_integrated_da"))
         self.title_label = QLabel("Waveform")
         self.title_label.setObjectName("WaveformToolTitle")
 
-        self.current_file_label = QLabel("Aucun fichier chargé")
+        self.current_file_label = _SampleTitleLabel("Aucun fichier chargé") if self._integrated_title else QLabel("Aucun fichier chargé")
+        if self._integrated_title:
+            self.title_label.hide()  # The mosaic tile header already names the module.
         self.current_file_label.setObjectName("WaveformToolCurrentFile")
         self.current_file_label.setSizePolicy(
             self.current_file_label.sizePolicy().horizontalPolicy(),
@@ -619,11 +651,12 @@ class WaveformToolWidget(QWidget):
             self.info_label.setVisible(False)
             name = os.path.basename(self._current_path)
             self.current_file_label.setText(name)
-            self.current_file_label.setToolTip(self._current_path)
+            self.current_file_label.setToolTip(self._current_path + "\nDouble-clic : renommer" if self._integrated_title else self._current_path)
             self.current_file_label.setVisible(True)
 
     def _apply_styles(self) -> None:
         p = theme.manager.p
+        integrated = getattr(self, "_integrated_title", False)
         self.setStyleSheet(
             f"""
             QWidget#WaveformToolRoot {{
@@ -649,8 +682,9 @@ class WaveformToolWidget(QWidget):
                 font-weight: 600;
             }}
             QLabel#WaveformToolCurrentFile {{
-                color: {p.TEXT_MUTED};
-                font-size: 11px;
+                color: {p.TEXT if integrated else p.TEXT_MUTED};
+                font-size: {18 if integrated else 11}px;
+                font-weight: {500 if integrated else 400};
             }}
             QLabel#WaveformToolInfo {{
                 color: {p.TEXT_MUTED};

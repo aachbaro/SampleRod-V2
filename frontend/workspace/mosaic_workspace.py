@@ -333,7 +333,7 @@ class MosaicWorkspace(QWidget):
         p = theme.manager.p
         reserve.setStyleSheet(reserve.styleSheet() + f"""
             QWidget#ReservePane {{ background: {card}; border: none; }}
-            QLabel#ReserveTitle {{ color: {text}; font-size: 15px; font-weight: 500; }}
+            QLabel#ReserveTitle {{ color: {text}; font-size: 18px; font-weight: 500; }}
             QLabel#ReserveSubtitle {{ color: {p.TEXT_MUTED}; font-size: 11px; }}
             QLineEdit#ReserveSearchInput {{ background: {card}; border: 1px solid {stroke};
                 border-radius: 12px; padding: 3px 8px; min-height: 20px; }}
@@ -677,10 +677,10 @@ class MosaicWorkspace(QWidget):
             QWidget#MosaicTileContents, QWidget#MosaicRight, QWidget#MosaicPaletteBody,
             QWidget#IntegratedMosaic {{ background: transparent; }}
             QScrollArea#MosaicPaletteScroll > QWidget {{ background: {card}; }}
-            QLabel#MosaicTitle {{ color: {text}; font-size: 15px; font-weight: 600; }}
+            QLabel#MosaicTitle {{ color: {text}; font-size: 18px; font-weight: 500; }}
             QPushButton#MosaicChip {{
                 color: {text}; background: transparent; border: 1px solid {stroke};
-                border-radius: 13px; padding: 4px 9px; font-size: 11px; min-height: 18px;
+                border-radius: 13px; padding: 4px 9px; font-size: 12px; min-height: 18px;
             }}
             QPushButton#MosaicChip[opened="true"] {{
                 color: {inverse}; background: transparent; border: none;
