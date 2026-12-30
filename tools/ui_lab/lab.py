@@ -7,6 +7,9 @@ import sys
 import time
 from pathlib import Path
 from native_waveform import LabSandbox, NativeWaveStack, smoke_wave
+from smooth import SmoothButton, RoundedFrame, SmoothLineEdit, install_native_button_classes
+from demo_modules import BreakDemo,MiniWave,combo
+from settings_demo import PreferencesDialog
 from mosaic import Mosaic, LayoutStore, ModuleChip, MODULES, module_mime, module_key, keys, leaf
 
 START = time.perf_counter()
@@ -14,6 +17,7 @@ from PySide6.QtCore import Qt, QTimer, QSize, QMimeData, QPoint, QPointF, QByteA
 from PySide6.QtGui import (QFont, QFontDatabase, QIcon, QPainter, QPixmap,
     QShortcut, QKeySequence, QDrag, QDragEnterEvent, QDropEvent)
 from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QWidget, QFrame, QHBoxLayout,
     QVBoxLayout, QLabel, QPushButton, QListWidget, QListWidgetItem, QLineEdit,
     QSplitter, QTabWidget, QTreeWidget, QTreeWidgetItem, QAbstractItemView,
@@ -39,6 +43,7 @@ def make_fixture(name,duration,category):
 MIME = "application/x-samplerod-lab-fixture"
 ROLE = Qt.ItemDataRole.UserRole
 ICONS = {
+    "settings": '<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2m10-10 2-2"/><circle cx="12" cy="12" r="7"/>',
     "prev": '<path d="M15 5l-7 7 7 7"/>',
     "next": '<path d="M9 5l7 7-7 7"/>',
     "plus": '<path d="M12 5v14M5 12h14"/>',
@@ -71,15 +76,15 @@ def row(*widgets,gap=6):
     return layout
 
 def panel(name="card",margin=12):
-    w=QFrame();w.setObjectName(name)
+    w=RoundedFrame();w.setObjectName(name)
     l=QVBoxLayout(w);l.setContentsMargins(margin,margin,margin,margin);l.setSpacing(8)
     return w,l
 
 def pill(text,name="",check=False):
-    w=QPushButton(text);w.setObjectName(name);w.setCheckable(check)
+    w=SmoothButton(text);w.setObjectName(name);w.setCheckable(check)
     w.setMinimumHeight(28);w.setCursor(Qt.CursorShape.PointingHandCursor);return w
 
-class Circle(QPushButton):
+class Circle(SmoothButton):
     def __init__(self,symbol,hint):
         super().__init__()
         self.setObjectName("icon");self.setFixedSize(30,30);self.setIconSize(QSize(17,17))
@@ -166,12 +171,12 @@ class FixtureList(QListWidget):
     def show_fixture(self,i,label_text=None):
         name,duration,_=ITEMS[i]
         item=QListWidgetItem(icon("sample",DRAG_GREEN),label_text or f"{name} · {duration}");item.setData(ROLE,i)
-        item.setToolTip(f"{name} — glisser vers la waveform ou un bin");self.addItem(item)
+        item.setToolTip(f"{name} — glisser vers la waveform ou un bin");self.addItem(item);return item
     def startDrag(self,actions):
         item=self.currentItem()
         if item:drag_fixture(self,item.data(ROLE))
 
-class CurrentAudioGrip(QPushButton):
+class CurrentAudioGrip(SmoothButton):
     def __init__(self):
         super().__init__();self.index=None;self.press=None
         self.setObjectName("audioGrip");self.setFixedSize(30,30);self.setIconSize(QSize(19,19));self.setIcon(icon("sample",DRAG_GREEN))
@@ -186,6 +191,39 @@ class CurrentAudioGrip(QPushButton):
     def mouseReleaseEvent(self,e):
         self.press=None;super().mouseReleaseEvent(e)
 
+class StemRow(RoundedFrame):
+    opened=Signal(int)
+    COLORS={"Voix":"#358583","Drums":"#b94c4c","Bass":"#7461a8","Autres":"#b67934"}
+    def __init__(self,i,kind):
+        super().__init__();self.i=i;self.press=None
+        self.setObjectName("stemCard");self.setCursor(Qt.CursorShape.OpenHandCursor);self.setMinimumHeight(56)
+        layout=QVBoxLayout(self);layout.setContentsMargins(5,3,5,3);layout.setSpacing(2)
+        grip=QLabel();grip.setPixmap(icon("sample",DRAG_GREEN).pixmap(18,18));grip.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        title=label(kind);title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        dur=label(ITEMS[i][1],"muted");dur.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.play=pill("▶","icon",True);self.play.setFixedSize(24,24);self.play.setToolTip("Écoute visuelle (silencieuse)")
+        layout.addLayout(row(grip,title,None,dur,self.play,gap=4))
+        self.w=MiniWave(seed=i+17,color=self.COLORS.get(kind,"#388267"),height=25,shape=kind)
+        # Entire row (except play) is an audio drag source.
+        self.w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents);layout.addWidget(self.w)
+        self.timer=QTimer(self);self.timer.setInterval(110);self.timer.timeout.connect(self.tick)
+        self.play.toggled.connect(self.toggle)
+    def toggle(self,on):
+        self.play.setText("Ⅱ" if on else "▶")
+        if on:self.timer.start()
+        else:self.timer.stop();self.w.progress=0;self.w.update()
+    def tick(self):
+        self.w.progress=(self.w.progress+.035)%1.;self.w.update()
+    def mousePressEvent(self,e):
+        if e.button()==Qt.MouseButton.LeftButton:self.press=e.position().toPoint()
+        super().mousePressEvent(e)
+    def mouseMoveEvent(self,e):
+        if self.press is not None and (e.buttons()&Qt.MouseButton.LeftButton) and (e.position().toPoint()-self.press).manhattanLength()>=QApplication.startDragDistance():
+            self.press=None;drag_fixture(self,self.i);return
+        super().mouseMoveEvent(e)
+    def mouseReleaseEvent(self,e):self.press=None;super().mouseReleaseEvent(e)
+    def mouseDoubleClickEvent(self,e):self.opened.emit(self.i);e.accept()
+
 class StemsPane(QFrame):
     requested=Signal(int)
     opened=Signal(int)
@@ -193,8 +231,10 @@ class StemsPane(QFrame):
         super().__init__();self.setObjectName("stemsDrop");self.setAcceptDrops(True)
         layout=QVBoxLayout(self);layout.setContentsMargins(2,2,2,2);layout.setSpacing(7)
         self.source=label("Déposer un son","section");layout.addWidget(self.source)
+        self.model=combo(["htdemucs · 4 stems","Modèle alternatif (démo)"]);self.model.setMaximumWidth(260);layout.addWidget(self.model)
         self.caption=label("Voix · Drums · Bass · Autres","muted");self.caption.setWordWrap(True);layout.addWidget(self.caption)
-        self.outputs=FixtureList();layout.addWidget(self.outputs,1)
+        self.outputs=FixtureList();self.outputs.setSpacing(3);layout.addWidget(self.outputs,1)
+        mix=label("Mixer · déposer les stems (aperçu)","muted");mix.setWordWrap(True);layout.addWidget(mix)
         self.outputs.itemDoubleClicked.connect(lambda item:self.opened.emit(item.data(ROLE)))
         self.source_index=None
         self.results={}
@@ -206,7 +246,8 @@ class StemsPane(QFrame):
         self.source.setText(ITEMS[i][0]);self.caption.setText("4 stems fictifs · glisser les résultats")
         self.outputs.clear()
         for result,kind in zip(self.results[i],("Voix","Drums","Bass","Autres")):
-            self.outputs.show_fixture(result,f"{kind}  ·  {ITEMS[result][1]}")
+            item=self.outputs.show_fixture(result,f"{kind}  ·  {ITEMS[result][1]}");item.setSizeHint(QSize(0,62));item.setIcon(QIcon())
+            track=StemRow(result,kind);track.opened.connect(self.opened.emit);self.outputs.setItemWidget(item,track)
     def dragEnterEvent(self,e):
         if fixture_id(e.mimeData()) is not None:e.acceptProposedAction();self.caption.setText("Relâcher pour séparer (simulation)")
         else:e.ignore()
@@ -220,7 +261,7 @@ class StemsPane(QFrame):
         if i is None:e.ignore();return
         self.set_source(i);self.requested.emit(i);e.acceptProposedAction()
 
-class WorkshopDrop(QFrame):
+class WorkshopDrop(RoundedFrame):
     dropped=Signal(int)
     def __init__(self):
         super().__init__();self.setObjectName("workshop");self.setAcceptDrops(True)
@@ -240,7 +281,7 @@ class WorkshopDrop(QFrame):
         if i is None:e.ignore();return
         self.dropped.emit(i);e.acceptProposedAction()
 
-class BinButton(QPushButton):
+class BinButton(SmoothButton):
     dropped=Signal(int)
     def __init__(self,name):
         super().__init__()
@@ -265,7 +306,7 @@ class BinButton(QPushButton):
         self.dropped.emit(i);e.acceptProposedAction()
 
 class Lab(QWidget):
-    def __init__(self,sandbox,store,demo=False):
+    def __init__(self,sandbox,store,demo=False,demo_module=None):
         super().__init__();self.sandbox=sandbox;self.current=-1
         self.setWindowTitle("SampleRod · Laboratoire visuel (simulation)")
         self.setMinimumSize(1024,680);self.resize(1440,820)
@@ -276,7 +317,7 @@ class Lab(QWidget):
         # LEFT: two real tabs, each with its own view and a common search field.
         self.reserve,l=panel(margin=10);self.reserve.setMinimumWidth(204);self.reserve.setMaximumWidth(360);self.split.addWidget(self.reserve)
         l.addLayout(row(label("Réserve","section"),None,label("6 sons","chip")))
-        self.search=QLineEdit();self.search.setPlaceholderText("Rechercher…");l.addWidget(self.search)
+        self.search=SmoothLineEdit();self.search.setPlaceholderText("Rechercher…");l.addWidget(self.search)
         self.reserve_tabs=QTabWidget();self.reserve_tabs.setObjectName("reserveTabs");self.reserve_tabs.setDocumentMode(True);self.reserve_tabs.tabBar().setDrawBase(False)
         self.list=History()
         history,hl=panel("inset",0);hl.setSpacing(5)
@@ -302,7 +343,7 @@ class Lab(QWidget):
             self.palette[key]=chip;palette.addWidget(chip)
         palette.addStretch();wl.addLayout(palette)
         wavepanel,e=panel("inset",0);self.wavepanel=wavepanel;self.wave_layout=e
-        self.grip=CurrentAudioGrip();self.title=QLineEdit();self.title.setObjectName("sampleName");self.title.setPlaceholderText("Nom du son");self.name=self.title
+        self.grip=CurrentAudioGrip();self.title=SmoothLineEdit();self.title.setObjectName("sampleName");self.title.setPlaceholderText("Nom du son");self.name=self.title
         self.meta=label("","muted");self.save=Circle("check","Valider le nom (simulation)")
         self.save.clicked.connect(self.rename);self.name.returnPressed.connect(self.rename)
         self.prev=Circle("prev","Son précédent");self.next=Circle("next","Son suivant")
@@ -315,16 +356,16 @@ class Lab(QWidget):
         self.artifacts.itemDoubleClicked.connect(lambda item:self.open_sample(item.data(ROLE)))
         al.addWidget(label("2 résultats fictifs","muted"));al.addWidget(self.artifacts,1)
         self.stems=StemsPane();self.stems.opened.connect(self.open_sample)
-        bodies={"waveform":wavepanel,"artifacts":artifacts,"stems":self.stems}
+        self.break_demo=BreakDemo(fixture_id,lambda i:ITEMS[i]);self.break_demo.rendered.connect(self.render_break_mock)
+        bodies={"waveform":wavepanel,"artifacts":artifacts,"stems":self.stems,"break":self.break_demo}
         for key,caption,detail in (
-            ("break","Générateur de breaks","Patterns · variations · tempo"),
             ("compose","Composition","Assembler · séquencer · exporter"),
         ):
             p,pl=panel("inset",3);pl.addWidget(label(caption,"section"));pl.addWidget(label(detail,"muted"))
             pl.addWidget(label("Emplacement du module — aperçu visuel","muted"));pl.addStretch(1)
             bodies[key]=p
         demo_tree={"axis":"h","ratio":.68,"parts":[{"axis":"v","ratio":.68,"parts":[leaf("waveform"),leaf("artifacts")]},{"axis":"v","ratio":.5,"parts":[leaf("stems"),leaf("break")]}]}
-        self.mosaic=Mosaic(bodies,store,demo_tree if demo else None)
+        self.mosaic=Mosaic(bodies,store,leaf(demo_module) if demo_module else (demo_tree if demo else None))
         wl.addWidget(self.mosaic,1)
         self.mosaic.changed.connect(self.layout_changed)
         for chip in self.palette.values():chip.dragFinished.connect(self.mosaic.clear_previews)
@@ -334,6 +375,9 @@ class Lab(QWidget):
         # classify the current fixture. Nothing moves on disk.
         self.bin_panel,b=panel(margin=10);self.bin_panel.setMinimumWidth(151);self.bin_panel.setMaximumWidth(270)
         self.split.addWidget(self.bin_panel)
+        self.settings_dialog=None
+        self.settings_button=Circle("settings","Préférences (maquette)");self.settings_button.clicked.connect(self.open_settings)
+        b.addLayout(row(None,self.settings_button))
         self.add_bin_button=Circle("plus","Nouveau bin (maquette)");self.add_bin_button.clicked.connect(self.new_bin)
         b.addLayout(row(label("Bins","section"),None,self.add_bin_button))
         self.bin_list=QVBoxLayout();self.bin_list.setSpacing(7);b.addLayout(self.bin_list)
@@ -346,10 +390,14 @@ class Lab(QWidget):
         main.addWidget(footer)
         # Initial fixture is visual only, even when waveform is hidden.
         self.open_sample(0,ensure_wave=False)
-        if demo:self.stems.set_source(0)
+        if demo or demo_module=="stems":self.stems.set_source(0)
         self.reload_style();self.layout_changed()
         self.style_timer=QTimer(self);self.style_timer.setInterval(500);self.style_timer.timeout.connect(self.check_style);self.style_timer.start()
         self.shortcut=QShortcut(QKeySequence("F5"),self);self.shortcut.activated.connect(self.reload_style)
+
+    def open_settings(self):
+        if self.settings_dialog is None:self.settings_dialog=PreferencesDialog(self)
+        self.settings_dialog.show();self.settings_dialog.raise_();self.settings_dialog.activateWindow()
 
     def reload_style(self):
         path=ROOT/"lab.qss"
@@ -414,6 +462,11 @@ class Lab(QWidget):
         btn.clicked.connect(lambda checked,b=btn:self.assign(b,self.current))
         btn.dropped.connect(lambda i,b=btn:self.assign(b,i))
         return btn
+    def render_break_mock(self,i):
+        dur=self.break_demo.bars.value()*240/max(1,self.break_demo.bpm.value())
+        out=make_fixture(f"Break généré {self.artifacts.count()+1:02}",dur,"Break")
+        self.artifacts.show_fixture(out);self.status.setText("Break fictif → artefacts")
+        self.mosaic.add("artifacts")
     def new_bin(self):
         name,ok=QInputDialog.getText(self,"Nouveau bin","Nom")
         if ok and name.strip() and not any(b.name.casefold()==name.strip().casefold() for b in self.bins):
@@ -430,27 +483,29 @@ class Lab(QWidget):
 
 def smoke_layout(w):
     assert w.split.count()==3
+    # Rounded vector edge: sample the top-left curve for intermediate coverage.
+    img=w.palette["waveform"].grab().toImage();gray=[img.pixelColor(x,y).red() for x in range(min(9,img.width())) for y in range(min(9,img.height()))];assert any(30<v<240 for v in gray)
     assert [w.reserve_tabs.tabText(i) for i in range(w.reserve_tabs.count())]==["Historique","Explorateur"]
     assert keys(w.mosaic.tree)==["waveform"] and w.list.count()==6
     # Drag palette module onto right half, verify preview then split.
     tile=w.mosaic.tiles["waveform"];m=module_mime("stems");before_width=tile.contents.width()
     pt=QPoint(max(8,tile.width()-12),tile.height()//2)
     enter_module=QDragEnterEvent(pt,Qt.DropAction.MoveAction,m,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier)
-    tile.dragEnterEvent(enter_module);QApplication.processEvents();assert enter_module.isAccepted() and tile.overlay.isVisible() and tile.edge=="right"
+    tile.dragEnterEvent(enter_module);QTest.qWait(205);QApplication.processEvents();assert enter_module.isAccepted() and tile.overlay.isVisible() and tile.edge=="right"
     assert tile.contents.width()<before_width*.7 and tile.overlay.width()>before_width*.3
     assert keys(w.mosaic.tree)==["waveform"] # Preview must not save or change tree.
-    w.palette["stems"].dragFinished.emit();QApplication.processEvents();assert not tile.overlay.isVisible() and tile.contents.width()>=before_width*.95
-    tile.show_preview("stems","right");QApplication.processEvents()
+    w.palette["stems"].dragFinished.emit();QTest.qWait(175);QApplication.processEvents();assert not tile.overlay.isVisible() and tile.contents.width()>=before_width*.95
+    tile.show_preview("stems","right");QTest.qWait(205);QApplication.processEvents()
     drop_module=QDropEvent(QPointF(pt),Qt.DropAction.MoveAction,m,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier)
     tile.dropEvent(drop_module);assert drop_module.isAccepted()
-    QApplication.processEvents()
+    QTest.qWait(240);QApplication.processEvents()
     assert w.mosaic.tree["axis"]=="h" and keys(w.mosaic.tree)==["waveform","stems"]
     assert w.mosaic.store.load()==w.mosaic.tree
     split,node=w.mosaic.pairs[-1];split.setSizes([650,350]);w.mosaic.resized();assert w.mosaic.store.load()==w.mosaic.tree and node["ratio"]!=.5
     # Nested bottom split, then moving and closing a module preserves a valid tree.
-    w.mosaic.place("stems","break","bottom");QApplication.processEvents()
+    w.mosaic.place("stems","break","bottom");QTest.qWait(240);QApplication.processEvents()
     assert keys(w.mosaic.tree)==["waveform","stems","break"]
-    w.mosaic.place("waveform","break","bottom");QApplication.processEvents()
+    w.mosaic.place("waveform","break","bottom");QTest.qWait(240);QApplication.processEvents()
     assert len(set(keys(w.mosaic.tree)))==3
     # Real mock UI drop into Stems creates four independently draggable fixtures.
     source_mime=fixture_mime(0)
@@ -463,8 +518,23 @@ def smoke_layout(w):
     bin_drop=QDropEvent(QPointF(5,5),Qt.DropAction.CopyAction,output_mime,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier)
     w.bins[0].dropEvent(bin_drop);assert output_id in w.bins[0].members
     w.open_sample(0)
-    w.mosaic.remove("break");w.mosaic.remove("stems");QApplication.processEvents()
+    demo=w.break_demo;old_seed=demo.seed;demo.generate.click();assert demo.seed>old_seed and len(demo.pattern.hits)==16
+    demo.bars.setValue(2);assert len(demo.pattern.hits)==32;demo.bars.setValue(1)
+    demo.preview.setChecked(True);assert demo.timer.isActive();demo.preview.setChecked(False)
+    old_count=w.artifacts.count();demo.render.click();assert w.artifacts.count()==old_count+1
+    w.mosaic.finish_motion();w.mosaic.remove("artifacts");QTest.qWait(330)
+    w.mosaic.remove("break");QTest.qWait(330);w.mosaic.remove("stems");QTest.qWait(330);QApplication.processEvents()
     assert keys(w.mosaic.tree)==["waveform"] and w.mosaic.store.load()==w.mosaic.tree
+    # Click to add animates a real splitter; removing retracts before rebuilding.
+    w.mosaic.add("compose");QApplication.processEvents()
+    if os.getenv("SAMPLEROD_LAB_REDUCE_MOTION")!="1":
+        QTest.qWait(70);assert w.mosaic.motion is not None
+        split,node,index=w.mosaic._parent_split("compose")
+        mid=split.sizes()[index];assert mid<sum(split.sizes())*.5
+    QTest.qWait(330);assert "compose" in keys(w.mosaic.tree) and w.mosaic.motion is None
+    w.mosaic.remove("compose")
+    if os.getenv("SAMPLEROD_LAB_REDUCE_MOTION")!="1":assert w.mosaic.motion is not None
+    QTest.qWait(330);assert keys(w.mosaic.tree)==["waveform"] and w.mosaic.store.load()==w.mosaic.tree
     leaf=w.tree.leaves[1];assert leaf.parent().parent().parent() is w.tree.root_folder
     assert not (w.tree.root_folder.flags()&Qt.ItemFlag.ItemIsDragEnabled)
     assert leaf.flags()&Qt.ItemFlag.ItemIsDragEnabled
@@ -494,7 +564,13 @@ def smoke_layout(w):
     w.open_sample(0);w.reserve_tabs.setCurrentIndex(0)
     w.wave.currentWidget().loop_button.setChecked(False)
     w.wave.currentWidget().plot.setXRange(0,w.wave.currentWidget().duration,padding=0)
-    print("THREE_PANE_SMOKE_OK",flush=True)
+    w.settings_button.click();QApplication.processEvents();d=w.settings_dialog
+    assert d.isVisible() and d.stack.count()==4
+    d.nav.button(2).click();assert d.stack.currentIndex()==2
+    toggle=d.controls[("Interface","Animations")];toggle.click();assert not toggle.isChecked()
+    d.apply_button.click();assert "simulation" in d.status.text()
+    d.close();assert not d.isVisible()
+    print("THREE_PANE_SMOKE_OK SETTINGS_SMOKE_OK",flush=True)
 
 def main():
     parser=argparse.ArgumentParser()
@@ -502,25 +578,31 @@ def main():
     parser.add_argument("--screenshot",type=Path)
     parser.add_argument("--explorer",action="store_true",help="Capture ou ouvrir l’explorateur plutôt que l’historique")
     parser.add_argument("--demo-layout",action="store_true",help="Aperçu de mosaïque sans toucher à la disposition enregistrée")
+    parser.add_argument("--demo-module",choices=["break","stems"],help="Aperçu d’un module seul, sans modifier la disposition personnelle")
+    parser.add_argument("--settings",action="store_true",help="Ouvrir la maquette de préférences")
     parser.add_argument("--preview-drop",action="store_true",help="Afficher la prévisualisation d’un dépôt dans la capture")
     args=parser.parse_args()
     if args.screenshot:args.screenshot=args.screenshot.resolve()
     sandbox=LabSandbox()
+    install_native_button_classes()
     app=QApplication(sys.argv[:1]);app.setStyle("Fusion")
     for path in (ROOT/"fonts").glob("*.ttf"):QFontDatabase.addApplicationFont(str(path))
     family="Space Grotesk" if "Space Grotesk" in QFontDatabase.families() else "Segoe UI"
     app.setFont(QFont(family,11))
-    storage=(sandbox.root/"workspace.json" if args.smoke or args.screenshot or args.demo_layout else Path(os.environ["LOCALAPPDATA"])/"SampleRodVisualLab"/"workspace.json")
-    w=Lab(sandbox,LayoutStore(storage),demo=args.demo_layout);w.show()
+    storage=(sandbox.root/"workspace.json" if args.smoke or args.screenshot or args.demo_layout or args.demo_module else Path(os.environ["LOCALAPPDATA"])/"SampleRodVisualLab"/"workspace.json")
+    w=Lab(sandbox,LayoutStore(storage),demo=args.demo_layout,demo_module=args.demo_module);w.show()
     def ready():
         try:
             print(f"UI_READY {time.perf_counter()-START:.3f}s | font={family}",flush=True)
             if args.smoke:smoke_layout(w)
             if args.explorer:w.reserve_tabs.setCurrentIndex(1)
-            if args.preview_drop:w.mosaic.tiles["waveform"].show_preview("stems","right")
+            if args.preview_drop:
+                w.mosaic.tiles["waveform"].show_preview("stems","right");QTest.qWait(205)
+            if args.settings:w.open_settings()
             if args.screenshot:
                 app.processEvents()
-                if not w.grab().save(str(args.screenshot)):raise RuntimeError("Capture impossible")
+                target=w.settings_dialog if args.settings else w
+                if not target.grab().save(str(args.screenshot)):raise RuntimeError("Capture impossible")
             if args.smoke or args.screenshot:app.quit()
         except BaseException:
             import traceback;traceback.print_exc();app.exit(1)

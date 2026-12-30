@@ -29,3 +29,12 @@ Le vrai moteur importe davantage de dépendances : démarrage chaud observé ~2,
 - Bins à droite : petits boutons, assignation fictive par clic ou dépôt. Pas d'enregistrement dans la fenêtre ; l'enregistreur flottant de production reste inchangé.
 - Un pictogramme vert avec grip signale chaque son glissable (historique, feuilles audio, son courant, artefacts et stems). Déposer un son dans Stems affiche quatre résultats **simulés** (Voix, Drums, Bass, Autres). Chaque résultat peut être redéposé dans la waveform ou dans un bin ; aucun traitement stems réel. Les modules Break et Compose sont ici des emplacements visuels.
 - `--demo-layout --explorer --screenshot <chemin.png>` : exemple à quatre modules. `--preview-drop --screenshot <chemin.png>` : prévisualisation d'un split droite avec waveform réellement réduite. `--smoke` vérifie les changements de l'arbre, ratios persistants, annulation/reflow, dossiers/drag MIME, stems et bins simulés, géométrie à 1024 px, raccourcis natifs.
+
+### Démonstrations visuelles et mouvement
+
+- Les panneaux de la mosaïque se redistribuent en douceur pendant le survol, l’ajout et la fermeture. La disposition finale seule est enregistrée.
+- Les cartes et boutons du laboratoire sont dessinés avec antialiasing vectoriel ; les contrôles natifs de la waveform sont conservés.
+- `--demo-module break` et `--demo-module stems` ouvrent les maquettes interactives silencieuses ; le générateur et les stems restent fictifs.
+- La roue dentée au-dessus des bins ouvre les préférences fictives (Audio, Bibliothèques, Interface, Services). `--settings` ouvre directement cette fenêtre.
+- `SAMPLEROD_LAB_REDUCE_MOTION=1` désactive les transitions.
+- Aucun changement dans le moteur audio, la banque réelle ou Jardin. Vérifier avec `--smoke`.

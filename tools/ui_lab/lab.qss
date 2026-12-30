@@ -63,3 +63,11 @@ QLineEdit#sampleName:focus { border-color: #111111; }
 
 QPushButton#audioGrip { border: none; background: #e8f3ec; border-radius: 15px; padding: 0; }
 QPushButton#audioGrip:hover { background: #cfe7d9; }
+
+QWidget#tileContents { background: transparent; }
+QLineEdit { background: transparent; border: 0px; }
+QLineEdit#sampleName, QLineEdit#sampleName:focus { background: transparent; border: 0px; }
+
+QComboBox, QSpinBox, QDoubleSpinBox { background: white; border: 1px solid #bdbdbd; border-radius: 12px; padding: 3px 8px; min-height: 20px; }
+QComboBox::drop-down { border: none; width: 18px; }
+QFrame#stemCard { background: white; border: 1px solid #dedede; border-radius: 10px; }

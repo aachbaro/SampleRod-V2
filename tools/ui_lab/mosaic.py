@@ -2,12 +2,18 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
-from PySide6.QtCore import Qt, QPoint, QRect, QMimeData, QByteArray, QTimer, QEvent, Signal
+from PySide6.QtCore import Qt, QPoint, QRect, QMimeData, QByteArray, QTimer, QEvent, Signal, QVariantAnimation, QEasingCurve
 from PySide6.QtGui import QDrag,QCursor
-from PySide6.QtWidgets import QApplication,QWidget,QFrame,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QSplitter,QBoxLayout,QSizePolicy
+from PySide6.QtWidgets import QApplication,QWidget,QFrame,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QSplitter,QBoxLayout,QSizePolicy,QGraphicsOpacityEffect
+
+from smooth import RoundedFrame,SmoothButton
 
 MODULE_MIME="application/x-samplerod-lab-module"
+PREVIEW_MS=180
+MODULE_MS=230
+def duration(ms):return 0 if os.getenv("SAMPLEROD_LAB_REDUCE_MOTION")=="1" else ms
 MODULES={"waveform":"Waveform","artifacts":"Artefacts","break":"Break","stems":"Stems","compose":"Compose"}
 
 def module_mime(key):
@@ -71,7 +77,7 @@ class LayoutStore:
         tmp.write_text(json.dumps({"schema":1,"tree":tree},ensure_ascii=False,indent=2),encoding="utf-8")
         tmp.replace(self.path)
 
-class ModuleChip(QPushButton):
+class ModuleChip(SmoothButton):
     dragFinished=Signal()
     def __init__(self,key,header=False):
         super().__init__("⠿  "+MODULES[key])
@@ -94,7 +100,7 @@ class ModuleChip(QPushButton):
     def mouseReleaseEvent(self,event):
         self.press=None;super().mouseReleaseEvent(event)
 
-class Tile(QFrame):
+class Tile(RoundedFrame):
     placed=Signal(str,str,str)
     closed=Signal(str)
     def __init__(self,key,body,area):
@@ -110,16 +116,16 @@ class Tile(QFrame):
         layout=QVBoxLayout(self.contents);layout.setContentsMargins(6,5,6,5);layout.setSpacing(6)
         top=QHBoxLayout();top.setContentsMargins(0,0,0,0);top.setSpacing(5)
         self.handle=ModuleChip(key,True);self.handle.dragFinished.connect(area.clear_previews);top.addWidget(self.handle);top.addStretch()
-        close=QPushButton("×");close.setObjectName("tileClose");close.setFixedSize(24,24)
+        close=SmoothButton("×");close.setObjectName("tileClose");close.setFixedSize(24,24)
         close.setToolTip("Retirer "+MODULES[key]+" de la mosaïque");close.clicked.connect(lambda:self.closed.emit(key));top.addWidget(close)
         layout.addLayout(top);layout.addWidget(body,1)
-        self.overlay=QFrame(self);self.overlay.setObjectName("dropPreview")
+        self.overlay=RoundedFrame(self);self.overlay.setObjectName("dropPreview")
         self.overlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents,True)
         self.overlay.setMinimumSize(90,85)
         self.overlay.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Expanding)
         ov=QVBoxLayout(self.overlay);self.overlay_hint=QLabel();self.overlay_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.overlay_hint.setObjectName("dropHint");ov.addWidget(self.overlay_hint,1);self.overlay.hide()
-        self.edge="right";self.previewing=None
+        self.edge="right";self.previewing=None;self.preview_anim=None
         self.watch_children()
     def watch_children(self):
         # Graphics views and item views can receive drops before their parent.
@@ -134,7 +140,7 @@ class Tile(QFrame):
                 point=watched.mapTo(self,event.position().toPoint())
                 edge=self.edge_at(point)
                 if kind==QEvent.Type.Drop:
-                    self.clear_preview();self.placed.emit(self.key,key,edge)
+                    self.clear_preview(immediate=True);self.placed.emit(self.key,key,edge)
                 else:self.show_preview(key,edge)
                 event.acceptProposedAction();return True
         if kind==QEvent.Type.DragLeave and self.overlay.isVisible():
@@ -147,26 +153,57 @@ class Tile(QFrame):
         # Nearest edge in normalized coordinates. Center is a predictable right split.
         if .32<x<.68 and .32<y<.68:return "right"
         return min({"left":x,"right":1-x,"top":y,"bottom":1-y},key=lambda k:{"left":x,"right":1-x,"top":y,"bottom":1-y}[k])
+    def _stop_preview_anim(self):
+        if self.preview_anim:
+            self.preview_anim.stop();self.preview_anim.deleteLater();self.preview_anim=None
+    def _preview_limit(self,size,edge):
+        if edge in ("left","right"):
+            self.overlay.setMaximumWidth(max(0,int(size)));self.overlay.setMaximumHeight(16777215)
+        else:
+            self.overlay.setMaximumHeight(max(0,int(size)));self.overlay.setMaximumWidth(16777215)
+        self.preview_layout.activate()
+    def _preview_tween(self,start,end,edge,ms,done=None):
+        self._stop_preview_anim()
+        if duration(ms)==0:
+            self._preview_limit(end,edge)
+            if done:done()
+            return
+        anim=QVariantAnimation(self);self.preview_anim=anim
+        anim.setStartValue(int(start));anim.setEndValue(int(end));anim.setDuration(duration(ms))
+        anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        anim.valueChanged.connect(lambda value:self._preview_limit(value,edge))
+        def finish():
+            if self.preview_anim is anim:
+                self.preview_anim=None;anim.deleteLater()
+                if done:done()
+        anim.finished.connect(finish);anim.start()
     def show_preview(self,key,edge):
-        self.edge=edge
         if self.previewing==(key,edge):return
-        self.previewing=(key,edge)
+        self.clear_preview(immediate=True)
+        self.edge=edge;self.previewing=(key,edge)
         self.overlay_hint.setText(MODULES[key]+"\n"+{"left":"À gauche","right":"À droite","top":"Au-dessus","bottom":"En dessous"}[edge])
-        # Allocate actual layout space inside this tile: the live existing
-        # widget shrinks and the provisional sibling fills the destination.
-        self.preview_layout.removeWidget(self.overlay)
+        self.overlay.setMinimumSize(0,0)
+        self.overlay.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Ignored)
         direction=QBoxLayout.Direction.LeftToRight if edge in ("left","right") else QBoxLayout.Direction.TopToBottom
         self.preview_layout.setDirection(direction)
         self.preview_layout.insertWidget(0 if edge in ("left","top") else 1,self.overlay,1)
-        self.preview_layout.setStretchFactor(self.contents,1)
-        self.preview_layout.setStretchFactor(self.overlay,1)
-        self.overlay.show();self.preview_layout.activate()
-    def clear_preview(self):
-        if self.previewing is None:return
+        self.preview_layout.setStretchFactor(self.contents,1);self.preview_layout.setStretchFactor(self.overlay,1)
+        self._preview_limit(0,edge);self.overlay.show()
+        target=(self.width() if edge in ("left","right") else self.height())//2-6
+        self._preview_tween(0,max(0,target),edge,PREVIEW_MS)
+    def _reset_preview(self):
         self.previewing=None
         self.overlay.hide();self.preview_layout.removeWidget(self.overlay)
-        self.preview_layout.setDirection(QBoxLayout.Direction.LeftToRight)
-        self.preview_layout.activate()
+        self.overlay.setMaximumSize(16777215,16777215)
+        self.preview_layout.setDirection(QBoxLayout.Direction.LeftToRight);self.preview_layout.activate()
+    def clear_preview(self,immediate=False):
+        if not self.overlay.isVisible() and self.previewing is None:return
+        if immediate:
+            self._stop_preview_anim();self._reset_preview();return
+        if self.previewing is None:return
+        self.previewing=None
+        start=self.overlay.width() if self.edge in ("left","right") else self.overlay.height()
+        self._preview_tween(start,0,self.edge,150,self._reset_preview)
     def clear_if_outside(self):
         if not self.rect().contains(self.mapFromGlobal(QCursor.pos())):self.clear_preview()
     def dragEnterEvent(self,e):
@@ -181,11 +218,11 @@ class Tile(QFrame):
         else:e.ignore()
     def dragLeaveEvent(self,e):QTimer.singleShot(0,self.clear_if_outside);e.accept()
     def dropEvent(self,e):
-        self.clear_preview();key=module_key(e.mimeData())
+        self.clear_preview(immediate=True);key=module_key(e.mimeData())
         if not key or key==self.key:e.ignore();return
         self.placed.emit(self.key,key,self.edge_at(e.position()));e.acceptProposedAction()
 
-class Empty(QFrame):
+class Empty(RoundedFrame):
     dropped=Signal(str)
     def __init__(self):
         super().__init__();self.setObjectName("mosaicEmpty");self.setAcceptDrops(True)
@@ -208,19 +245,19 @@ class Mosaic(QWidget):
     def __init__(self,bodies,store,initial=None):
         super().__init__();self.bodies=bodies;self.store=store
         self.tree=initial if initial is not None else store.load()
-        self.root_widget=None;self.tiles={};self.pairs=[];self.rebuilding=False
+        self.root_widget=None;self.tiles={};self.pairs=[];self.rebuilding=False;self.motion=None;self.epoch=0
         self.host=QVBoxLayout(self);self.host.setContentsMargins(0,0,0,0);self.host.setSpacing(0)
         for key,body in bodies.items():
             t=Tile(key,body,self);t.setParent(self);t.hide()
             t.placed.connect(self.place);t.closed.connect(self.remove);self.tiles[key]=t
         self.build()
     def build(self):
-        self.rebuilding=True
+        self.epoch+=1;self.rebuilding=True
         try:
             if self.root_widget is not None:
                 self.host.removeWidget(self.root_widget)
             old=self.root_widget
-            for tile in self.tiles.values():tile.clear_preview();tile.setParent(self);tile.hide()
+            for tile in self.tiles.values():tile.clear_preview(immediate=True);tile.setParent(self);tile.hide()
             self.pairs=[]
             if self.tree is None:
                 root=Empty();root.dropped.connect(self.add)
@@ -229,7 +266,8 @@ class Mosaic(QWidget):
             self.root_widget=root;self.host.addWidget(root,1);root.show()
             for key in keys(self.tree):self.tiles[key].show()
             if old is not None and old not in self.tiles.values():old.deleteLater()
-            QTimer.singleShot(0,self.restore_ratios)
+            epoch=self.epoch
+            QTimer.singleShot(0,lambda:self.restore_ratios() if self.epoch==epoch and self.motion is None else None)
         finally:self.rebuilding=False
         self.changed.emit()
     def make_node(self,node):
@@ -249,28 +287,104 @@ class Mosaic(QWidget):
         finally:self.rebuilding=False
         self.changed.emit()
     def resized(self):
-        if self.rebuilding:return
+        if self.rebuilding or self.motion is not None:return
         for split,node in self.pairs:
             a,b=split.sizes()
             if a+b>0:node["ratio"]=max(.12,min(.88,a/(a+b)))
         self.store.save(self.tree);self.changed.emit()
     def clear_previews(self):
         for tile in self.tiles.values():tile.clear_preview()
+    def _parent_split(self,key):
+        for split,node in self.pairs:
+            for index,child in enumerate(node["parts"]):
+                if child.get("module")==key:return split,node,index
+        return None
+    def finish_motion(self):
+        motion=self.motion
+        if motion is None:return
+        self.motion=None
+        anim,finalize=motion
+        anim.stop();anim.deleteLater();finalize()
+    def _motion(self,start,end,ms,step,finalize):
+        self.finish_motion()
+        if duration(ms)==0:
+            step(end);finalize();return
+        anim=QVariantAnimation(self);self.motion=(anim,finalize)
+        anim.setStartValue(float(start));anim.setEndValue(float(end));anim.setDuration(duration(ms))
+        anim.setEasingCurve(QEasingCurve.Type.InOutCubic);anim.valueChanged.connect(step)
+        anim.finished.connect(self.finish_motion);anim.start()
+    def _fade_open(self,key):
+        self.finish_motion()
+        tile=self.tiles[key]
+        effect=QGraphicsOpacityEffect(tile);tile.setGraphicsEffect(effect);effect.setOpacity(.3)
+        self._motion(.3,1.,130,effect.setOpacity,lambda:tile.setGraphicsEffect(None))
+    def _size_motion(self,key,opening,finalize):
+        self.finish_motion()
+        parent=self._parent_split(key)
+        if parent is None:
+            tile=self.tiles[key]
+            if opening:self._fade_open(key)
+            else:
+                effect=QGraphicsOpacityEffect(tile);tile.setGraphicsEffect(effect);effect.setOpacity(1.)
+                def finished():
+                    tile.setGraphicsEffect(None);finalize()
+                self._motion(1.,0.,MODULE_MS,effect.setOpacity,finished)
+            return
+        split,node,index=parent
+        tile=self.tiles[key];old_min=tile.minimumSize();old_policy=tile.sizePolicy()
+        sizes=split.sizes();total=max(1,sum(sizes))
+        target=node["ratio"] if index==0 else 1-node["ratio"]
+        start=0.0 if opening else sizes[index]/total
+        end=target if opening else 0.0
+        # Temporarily permit a true collapse, without changing ordinary minimums
+        # when the user manually resizes the final mosaic.
+        tile.setMinimumSize(0,0)
+        tile.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Ignored)
+        split.setCollapsible(index,True)
+        def step(value):
+            amount=round(total*max(0.,min(1.,float(value))))
+            pair=[total-amount,total-amount];pair[index]=amount
+            split.setSizes(pair)
+        step(start)
+        def finished():
+            split.setCollapsible(index,False)
+            tile.setSizePolicy(old_policy);tile.setMinimumSize(old_min)
+            if opening:
+                split.setSizes([round(node["ratio"]*total),round((1-node["ratio"])*total)])
+            finalize()
+        self._motion(start,end,MODULE_MS,step,finished)
+    def _open_after_build(self,key,from_preview):
+        epoch=self.epoch
+        def start():
+            if self.epoch!=epoch or key not in keys(self.tree):return
+            # The live preview already allocated the space, so merely fade in
+            # the newly dropped module; a click uses the complete size transition.
+            if from_preview:self._fade_open(key)
+            else:self._size_motion(key,True,lambda:self.changed.emit())
+        QTimer.singleShot(0,start)
     def add(self,key):
+        self.finish_motion()
         available=keys(self.tree)
         if key in available:return
         if not available:self.tree=leaf(key)
         else:
-            # Prefer the largest visible tile on a click.
             target=max(available,key=lambda k:self.tiles[k].width()*self.tiles[k].height())
             tile=self.tiles[target];edge="right" if tile.width()>=tile.height() else "bottom"
             self.tree=insert(self.tree,target,key,edge)
-        self.store.save(self.tree);self.build()
+        self.store.save(self.tree);self.build();self._open_after_build(key,False)
     def place(self,target,key,edge):
+        self.finish_motion()
         if target==key or target not in keys(self.tree) or key not in MODULES:return
         new=without(self.tree,key)
         self.tree=insert(new,target,key,edge)
-        self.store.save(self.tree);self.build()
+        self.store.save(self.tree);self.build();self._open_after_build(key,True)
     def remove(self,key):
+        self.finish_motion()
         if key not in keys(self.tree):return
-        self.tree=without(self.tree,key);self.store.save(self.tree);self.build()
+        self.epoch+=1 # invalidate any not-yet-started opening transition
+        result=without(self.tree,key)
+        # Persist only the intended final layout; never temporary tween sizes.
+        self.store.save(result)
+        def finished():
+            self.tree=result;self.build()
+        self._size_motion(key,False,finished)
