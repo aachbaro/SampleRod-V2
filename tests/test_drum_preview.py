@@ -1795,7 +1795,7 @@ class DrumPreviewTests(unittest.TestCase):
         audio = np.zeros(600, dtype=np.float32)
         audio[0:80] = 1.0
         audio[220:300] = 0.8
-        old_pattern = mock.Mock()
+        old_pattern = mock.Mock(fill_decisions=())
         old_pattern.steps = (
             mock.Mock(
                 step_index=1,
@@ -1819,7 +1819,7 @@ class DrumPreviewTests(unittest.TestCase):
         old_pattern.bars = 1
         old_pattern.event_count = 2
         old_pattern.seed = 11
-        new_pattern = mock.Mock()
+        new_pattern = mock.Mock(fill_decisions=())
         new_pattern.steps = (
             mock.Mock(
                 step_index=1,
@@ -4095,7 +4095,9 @@ class DrumPreviewTests(unittest.TestCase):
         ):
             window = drum_ui.DrumDetectorWindow()
             self.assertIsNotNone(window.main_tabs)
-            self.assertEqual(window.main_tabs.count(), 5)
+            self.assertEqual(window.main_tabs.count(), 6)
+            window.main_tabs.setCurrentWidget(window._main_tab_pages[drum_ui.MAIN_TAB_SAVED])
+            self.assertTrue(window.saved_patterns_box.isVisibleTo(window))
 
             window.generator_live_mode_button.setChecked(True)
             window.main_tabs.setCurrentWidget(window._main_tab_pages[drum_ui.MAIN_TAB_LIVE])
