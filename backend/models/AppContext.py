@@ -57,6 +57,7 @@ from backend.models.sample import Sample
 from backend.models.SampleLibrary import SampleBank
 # Pygame sert a la lecture audio (mixer.music)
 import pygame
+import math
 from backend.services.recorder_service import RecorderService
 from backend.services.settings_service import SettingsService
 from backend.services.sample_service import SampleService
@@ -248,6 +249,27 @@ class AudioPlayer:
         self.is_playing = False
         self.is_paused = False
         self._memory_audio = None
+        # Linear playback attenuation only. Keep the existing default level
+        # and reapply after every SDL load (SDL resets music volume on load).
+        self._playback_volume = 1.0
+
+    @property
+    def playback_volume(self) -> float:
+        return self._playback_volume
+
+    def set_playback_volume(self, value: float) -> None:
+        """Change application audition output, never recording/input volume."""
+        try:
+            requested = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return
+        if not math.isfinite(requested):
+            return
+        self._playback_volume = max(0.0, min(1.0, requested))
+        self._apply_playback_volume()
+
+    def _apply_playback_volume(self):
+        pygame.mixer.music.set_volume(self._playback_volume)
 
     def toggle_play(self, sample_id, file_path, sample_duration):
         """Joue, met en pause ou reprend un sample selon la situation.
@@ -326,6 +348,7 @@ class AudioPlayer:
         self.is_playing = False
         # Charge le fichier dans le mixer pygame
         pygame.mixer.music.load(self.current_sample_path)
+        self._apply_playback_volume()
         self._memory_audio = None
         return self.current_sample_id
     
@@ -338,6 +361,7 @@ class AudioPlayer:
         """
         wav_buffer.seek(0)
         pygame.mixer.music.load(wav_buffer, "wav")
+        self._apply_playback_volume()
         self._memory_audio = wav_buffer
         self.current_sample_id = sample_id
         self.current_sample_path = file_path

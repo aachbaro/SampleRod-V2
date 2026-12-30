@@ -85,6 +85,14 @@ class WaveformPlaybackController:
         w.is_playing = True
         w.timer.start(50)
 
+        # The waveform uses a PortAudio stream rather than SDL music.
+        # Read the same output-gain scalar on each callback, and attenuate
+        # only the already-copied output, never waveform/source samples.
+        player = getattr(getattr(w, "app_context", None), "audio_player", None)
+
+        def attenuation():
+            return getattr(player, "playback_volume", 1.0)
+
         def callback(outdata, frames, time_info, status):
             outdata.fill(0)
             if status.output_underflow:
@@ -120,6 +128,7 @@ class WaveformPlaybackController:
                     chunk = np.repeat(chunk[:, np.newaxis], outdata.shape[1], axis=1)
 
                 outdata[:chunk.shape[0], :] = chunk
+                outdata[:chunk.shape[0], :] *= attenuation()
                 w.start_sample = region_start + ((st + frames - region_start) % length)
                 w.current_time = w.start_sample / w.sample_rate
                 w.positionUpdated.emit(w.current_time)
@@ -135,6 +144,7 @@ class WaveformPlaybackController:
             if segment.ndim == 1:
                 segment = np.repeat(segment[:, np.newaxis], outdata.shape[1], axis=1)
             outdata[:n, :] = segment
+            outdata[:n, :] *= attenuation()
 
             w.start_sample = st + n
             w.current_time = w.start_sample / w.sample_rate

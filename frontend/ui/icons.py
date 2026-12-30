@@ -63,6 +63,8 @@ _INLINE: dict[str, str] = {
                      '<circle cx="12" cy="19" r="1" fill="currentColor" stroke="none"/>',
     "refresh": '<path d="M19.933 13.04a8 8 0 1 1-9.925-8.788c3.899-1 7.935 1.007 9.425 4.747"/>'
                '<path d="M20 4v5h-5"/>',
+    "volume": '<path d="M3 9v6h4l5 4V5L7 9z"/><path d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/>',
+    "volume-off": '<path d="M3 9v6h4l5 4V5L7 9z"/><path d="M16 9l5 6M21 9l-5 6"/>',
     "player-play": '<path d="M7 4v16l13-8z" fill="currentColor" stroke="none"/>',
     "player-pause": '<path d="M6 5h4v14H6z" fill="currentColor" stroke="none"/>'
                     '<path d="M14 5h4v14h-4z" fill="currentColor" stroke="none"/>',

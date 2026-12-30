@@ -277,6 +277,9 @@ class MosaicWorkspace(QWidget):
         self.bins_panel = bins_factory()
         bins_layout.addWidget(self.bins_panel, 1)
         right_layout.addWidget(bins_card, 1)
+        from .master_volume import MasterVolumeControl
+        self.master_volume = MasterVolumeControl(getattr(self.app_context, "audio_player", None), self._qs, right)
+        right_layout.addWidget(self.master_volume, 0)
         self.splitter.addWidget(right)
 
         self.splitter.setStretchFactor(0, 0)
