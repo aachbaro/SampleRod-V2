@@ -44,7 +44,7 @@
 import logging
 
 from PySide6.QtCore import Qt, QPoint, QTimer, QPropertyAnimation, QEvent, QRect, QSize, Signal
-from PySide6.QtGui import QIcon, QCursor
+from PySide6.QtGui import QGuiApplication, QIcon, QCursor
 from PySide6.QtWidgets import QMainWindow, QMenu
 import qtawesome as qta
 
@@ -85,6 +85,7 @@ class RecordWidgetWindow(QMainWindow):
         self.current_animation_drag = None
 
         RecordWidgetUIBuilder(self).build()
+        self.setWindowOpacity(0.75)
         self._wire_signals()
         self._start_timers()
 
@@ -111,6 +112,45 @@ class RecordWidgetWindow(QMainWindow):
 
     def _apply_shell_style(self, hovered: bool = False):
         RecordWidgetUIBuilder.apply_shell_style(self, hovered)
+
+    @staticmethod
+    def _visible_position(frame: QRect, available: QRect) -> QPoint:
+        """Keep the floating window on the usable monitor area (not the taskbar)."""
+        if available.contains(frame):
+            return frame.topLeft()
+        max_x = max(available.left(), available.right() - frame.width() + 1)
+        max_y = max(available.top(), available.bottom() - frame.height() + 1)
+        if not available.intersects(frame):
+            # A disconnected monitor or a different main-window screen.
+            return QPoint(max(available.left(), max_x - 20),
+                          min(max_y, available.top() + 20))
+        return QPoint(
+            min(max_x, max(available.left(), frame.x())),
+            min(max_y, max(available.top(), frame.y())),
+        )
+
+    def recall_to_screen(self, anchor=None):
+        """Recall the existing recorder, without changing its recording state.
+
+        The main window monitor takes priority, otherwise keep the current
+        monitor when possible and fall back to the primary monitor. A visible
+        position on the chosen monitor is preserved.
+        """
+        screen = anchor.window().screen() if anchor is not None else None
+        if screen is None:
+            screen = (QGuiApplication.screenAt(self.frameGeometry().center())
+                      or QGuiApplication.primaryScreen())
+        if self.isMinimized():
+            self.showNormal()
+        if screen is not None:
+            self.move(self._visible_position(self.frameGeometry(), screen.availableGeometry()))
+        if not self.isVisible():
+            self.show()
+        # A previous explicit close stops polling; reopening must resume it.
+        for timer in (self.keep_top_timer, self.poll_timer):
+            if not timer.isActive():
+                timer.start()
+        self.raise_()
 
     # ------------------------------------------------------------------ Events
     def eventFilter(self, source, event):
@@ -185,11 +225,11 @@ class RecordWidgetWindow(QMainWindow):
         self.drag_area.setCursor(Qt.CursorShape.OpenHandCursor)
 
     def enterEvent(self, event):
-        self.setWindowOpacity(0.9)
+        self.setWindowOpacity(1.0)
         super().enterEvent(event)
 
     def leaveEvent(self, event):
-        self.setWindowOpacity(0.6)
+        self.setWindowOpacity(0.95 if self.app_context.recorder.is_recording else 0.75)
         super().leaveEvent(event)
 
     # ------------------------------------------------------------------ UI Logic
@@ -217,6 +257,7 @@ class RecordWidgetWindow(QMainWindow):
         self.updateRecordButtonDisplay()
 
     def _on_theme_changed(self, _name: str):
+        RecordWidgetUIBuilder(self)._apply_static_icons()
         self._apply_shell_style()
         self.updateRecordButtonDisplay()
 
@@ -262,6 +303,7 @@ class RecordWidgetWindow(QMainWindow):
         self.updateRecordButtonDisplay()
 
     def _on_recording_state_changed(self, _is_recording: bool):
+        self.setWindowOpacity(1.0 if self.underMouse() else (0.95 if _is_recording else 0.75))
         self._apply_shell_style()
         self.updateRecordButtonDisplay()
 
@@ -274,15 +316,13 @@ class RecordWidgetWindow(QMainWindow):
         show_retro_value = is_retro and self.retro_time_selected > 0
 
         if is_recording:
-            border     = p.RECORDING
-            text_color = p.RECORDING
-        else:
-            border     = p.RETRO if is_retro else p.BORDER
-            text_color = p.TEXT
-
-        button_bg = p.BG
-        if show_retro_value:
+            border = "transparent"
             text_color = "#ffffff"
+            button_bg = p.RECORDING
+        else:
+            border = p.RETRO if is_retro else p.BORDER
+            text_color = p.TEXT
+            button_bg = p.BG
 
         button_radius = max(1, self.recordButton.height() // 2)
         self.recordButton.setStyleSheet(
@@ -293,12 +333,12 @@ class RecordWidgetWindow(QMainWindow):
                 border: 1px solid {border};
                 border-radius: {button_radius}px;
                 font-size: 11px;
-                font-weight: 700;
+                font-weight: 600;
                 padding: 0;
                 margin: 0;
             }}
             QPushButton:hover {{
-                border-color: {p.TEXT};
+                border-color: {'transparent' if is_recording else p.TEXT};
             }}
             """
         )
@@ -308,7 +348,7 @@ class RecordWidgetWindow(QMainWindow):
             self.recordButton.setText(str(self.retro_time_selected))
         else:
             self.recordButton.setText("")
-            dot_color = p.RECORDING if is_recording else p.TEXT
+            dot_color = '#ffffff' if is_recording else p.TEXT
             self.recordButton.setIcon(qta.icon("fa5s.circle", color=dot_color))
 
         status = "Enregistrement en cours" if is_recording else "Pret"
