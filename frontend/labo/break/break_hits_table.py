@@ -12,13 +12,17 @@
 from __future__ import annotations
 
 import os
+import weakref
 from dataclasses import replace
 
 import pyqtgraph as pg
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QLabel, QWidget
+from shiboken6 import isValid
 
 from frontend.sample_gui.waveform.waveform_plot_helpers import ContextMenuLinearRegionItem
 
-from .hit_row import _HitRow
+from .hit_row import HIT_LABEL_COLOR, HIT_LABEL_SHORT, _HitRow
 
 
 class BreakHitsTableController:
@@ -26,12 +30,46 @@ class BreakHitsTableController:
 
     def __init__(self, widget):
         self.widget = widget
+        self._badge_view_ref = None
+        self._hit_tab_focus_bound = False
+        self._badge_spans = ()
+        self._flash_line_ref = None
+        self._flash_timer = QTimer(widget) if isinstance(widget, QWidget) else None
+        if self._flash_timer is not None:
+            self._flash_timer.setSingleShot(True)
+            self._flash_timer.timeout.connect(self._finish_badge_flash)
 
-    def _on_hit_selected(self, hit_index: int) -> None:
+    def _focus_hit_list(self, *_args) -> None:
+        rows = self.widget._hit_rows
+        if not rows:
+            return
+        selected = self.widget._selected_hit_index
+        row = next((r for r in rows if r.drum_slice.index == selected), rows[0])
+        row.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.widget._hits_scroll.ensureWidgetVisible(row, 0, 40)
+
+    def _on_hit_focused(self, hit_index: int) -> None:
+        # Merely moving focus to a menu/row is silent; selecting or previewing
+        # through Up/Down, row click, the play button or Space uses real audio.
         self.widget._selected_hit_index = hit_index
         for row in self.widget._hit_rows:
             row.set_selected(row.drum_slice.index == hit_index)
 
+    def _on_hit_move_requested(self, hit_index: int, step: int) -> None:
+        rows = self.widget._hit_rows
+        current = next((i for i, row in enumerate(rows) if row.drum_slice.index == hit_index), None)
+        if current is None or not rows:
+            return
+        target = max(0, min(len(rows) - 1, current + step))
+        if target != current:
+            self._on_hit_selected(rows[target].drum_slice.index)
+
+    def _on_hit_selected(self, hit_index: int) -> None:
+        self._on_hit_focused(hit_index)
+        selected_row = next((row for row in self.widget._hit_rows if row.drum_slice.index == hit_index), None)
+        if selected_row is not None:
+            selected_row.setFocus(Qt.FocusReason.OtherFocusReason)
+            self.widget._hits_scroll.ensureWidgetVisible(selected_row, 0, 40)
         if self.widget._analysis_result is None:
             return
         ds = next(
@@ -83,6 +121,7 @@ class BreakHitsTableController:
             w.play_end = end_s
             w.read_head.setPos(start_s)
             w.play_audio(start_s)
+            self._flash_badge(float(ds.start_s))
         except Exception:
             pass
 
@@ -117,18 +156,154 @@ class BreakHitsTableController:
         for ds in result.slices:
             row = _HitRow(ds, slice_source, self.widget.hits_container)
             row.selected.connect(self.widget._on_hit_selected)
+            row.focused.connect(self._on_hit_focused)
+            row.moveRequested.connect(self._on_hit_move_requested)
             row.removeRequested.connect(self.widget._on_hit_remove_requested)
             row.labelChanged.connect(self.widget._on_hit_label_changed)
             row.dragStarted.connect(lambda: setattr(self.widget, "_internal_drag_active", True))
             row.dragFinished.connect(lambda: setattr(self.widget, "_internal_drag_active", False))
             self.widget._hit_rows.append(row)
             self.widget.hits_vbox.insertWidget(self.widget.hits_vbox.count() - 1, row)
+        hint = getattr(self.widget, "_hit_shortcut_hint", None)
+        if hint is None and isinstance(self.widget.hits_container, QWidget):
+            hint = QLabel("↑ ↓  parcourir & écouter  ·  ← →  type  ·  A/Z/E/R  classe  ·  Espace  réécouter")
+            hint.setObjectName("BreakHitTime")
+            hint.setWordWrap(True)
+            self.widget.hits_vbox.insertWidget(0, hint)
+            self.widget._hit_shortcut_hint = hint
+        if hint is not None:
+            hint.setVisible(has_slices)
+        tabs = getattr(self.widget, "_tab_btns", ())
+        if tabs and not self._hit_tab_focus_bound:
+            self._hit_tab_focus_bound = True
+            tabs[0].clicked.connect(self._focus_hit_list)
+        if self.widget._hit_rows:
+            # The first row is a keyboard entry point when Tab reaches the list.
+            self.widget._hits_scroll.setFocusProxy(self.widget._hit_rows[0])
+        self._sync_hit_badges(result)
 
     def _clear_hits_table(self) -> None:
+        scroll = getattr(self.widget, "_hits_scroll", None)
+        if scroll is not None:
+            scroll.setFocusProxy(None)
+        hint = getattr(self.widget, "_hit_shortcut_hint", None)
+        if hint is not None:
+            hint.hide()
         for row in self.widget._hit_rows:
             self.widget.hits_vbox.removeWidget(row)
             row.deleteLater()
         self.widget._hit_rows = []
+
+    def _live_waveform(self):
+        return getattr(self.widget, "_waveform_widget", None)
+
+    def _clear_hit_badges(self) -> None:
+        self._finish_badge_flash()
+        w = self._live_waveform()
+        if w is not None:
+            for line in getattr(w, "marker_lines", {}).values():
+                badge = getattr(line, "_break_hit_badge", None)
+                if badge is not None and isValid(badge):
+                    badge.hide()
+        self._badge_spans = ()
+
+    def _sync_hit_badges(self, result) -> None:
+        """Attach labels to native draggable markers instead of new overlay geometry.
+
+        A marker's child label follows moves/zoom and leaves the plot naturally
+        when the existing marker controller removes the line.
+        """
+        self._clear_hit_badges()
+        w = self._live_waveform()
+        markers = getattr(w, "marker_lines", {})
+        plot = getattr(w, "plot", None)
+        if not isinstance(plot, pg.PlotWidget) or not markers:
+            return
+        view = plot.getViewBox()
+        previous = self._badge_view_ref() if self._badge_view_ref else None
+        if previous is not view:
+            if previous is not None and isValid(previous):
+                for signal in (previous.sigRangeChanged, previous.sigResized):
+                    try:
+                        signal.disconnect(self._refresh_badge_visibility)
+                    except (RuntimeError, TypeError):
+                        pass
+            self._badge_view_ref = weakref.ref(view)
+            view.sigRangeChanged.connect(self._refresh_badge_visibility)
+            view.sigResized.connect(self._refresh_badge_visibility)
+        spans = []
+        # Existing markers are usually exact, with a tolerant fallback for
+        # boundaries restored from a project/session or moved by the user.
+        for ds in result.slices:
+            start = float(ds.start_s)
+            line = markers.get(start)
+            if line is None:
+                nearest = min(markers, key=lambda x: abs(float(x) - start))
+                if abs(float(nearest) - start) <= 0.001:
+                    line = markers[nearest]
+            if not isinstance(line, pg.InfiniteLine) or not isValid(line):
+                continue
+            label = getattr(line, "_break_hit_badge", None)
+            color = HIT_LABEL_COLOR.get(ds.label, "#7abce0")
+            code = HIT_LABEL_SHORT.get(ds.label, "?")
+            if label is None or not isValid(label):
+                label = pg.InfLineLabel(line, text=code, movable=False, position=0.94,
+                                        color="#141414", fill=pg.mkBrush(color))
+                label.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+                label.setZValue(100)
+                line._break_hit_badge = label
+            else:
+                label.setFormat(code)
+                label.fill = pg.mkBrush(color)
+                label.show()
+                label.update()
+            # Keep full names discoverable without adding any hit editing or
+            # drag interaction to the native marker's visual badge.
+            label.setToolTip(ds.label.replace("_", " "))
+            line._break_hit_badge_color = color
+            spans.append((start, float(ds.end_s), weakref.ref(line)))
+        self._badge_spans = tuple(spans)
+        self._refresh_badge_visibility()
+
+    def _refresh_badge_visibility(self, *_args) -> None:
+        view = self._badge_view_ref() if self._badge_view_ref else None
+        if view is None or not isValid(view):
+            return
+        xmin, xmax = view.viewRange()[0]
+        pixels_per_second = float(view.width()) / max(1e-9, xmax - xmin)
+        for start, end, ref in self._badge_spans:
+            line = ref()
+            if line is None or not isValid(line):
+                continue
+            badge = getattr(line, "_break_hit_badge", None)
+            if badge is not None and isValid(badge):
+                # The marker can still be selected/moved at any zoom. Only
+                # its descriptive label is hidden when it would overlap.
+                enough_space = (end - start) * pixels_per_second >= 32
+                if badge.isVisible() != enough_space:
+                    badge.setVisible(enough_space)
+
+    def _flash_badge(self, position: float) -> None:
+        self._finish_badge_flash()
+        w = self._live_waveform()
+        line = getattr(w, "marker_lines", {}).get(position)
+        badge = getattr(line, "_break_hit_badge", None)
+        if badge is None or not isValid(badge) or self._flash_timer is None:
+            return
+        badge.fill = pg.mkBrush("#f8d96e")
+        badge.update()
+        self._flash_line_ref = weakref.ref(line)
+        self._flash_timer.start(240)
+
+    def _finish_badge_flash(self) -> None:
+        ref, self._flash_line_ref = self._flash_line_ref, None
+        if self._flash_timer is not None and isValid(self._flash_timer):
+            self._flash_timer.stop()
+        line = ref() if ref is not None else None
+        badge = getattr(line, "_break_hit_badge", None)
+        if badge is not None and isValid(badge):
+            badge.fill = pg.mkBrush(getattr(line, "_break_hit_badge_color", "#7abce0"))
+            badge.update()
 
     def _commit_manual_analysis_update(
         self,
@@ -203,6 +378,8 @@ class BreakHitsTableController:
         self.widget._analysis_result = updated_result
         if rebuild_rows:
             self._rebuild_hits_table(updated_result)
+        else:
+            self._sync_hit_badges(updated_result)
         self.widget._refresh_quantized_projection()
         self.widget.generator_panel.set_analysis_result(updated_result)
         self.widget._break_service.cache_result(updated_result)
@@ -363,6 +540,7 @@ class BreakHitsTableController:
                     self.widget.app_context.audio_player.clear_audio()
                 except Exception:
                     pass
+        self._clear_hit_badges()
         self.widget._analysis_result = None
         self.widget._quantized_slices = ()
         self.widget._quantize_request_mode = None
