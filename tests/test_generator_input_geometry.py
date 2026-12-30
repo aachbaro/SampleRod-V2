@@ -44,6 +44,39 @@ def child():
     host=QWidget(); layout=QVBoxLayout(host); scroll=QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(bw); layout.addWidget(scroll)
     host.show(); QTest.qWait(20)
     try:
+        help_module=importlib.import_module("frontend.labo.break.generator.generator_tooltips")
+        from PySide6.QtWidgets import QLabel, QToolTip, QCheckBox, QLineEdit
+        from PySide6.QtCore import Qt
+        for name, description in help_module.PARAMETER_HELP.items():
+            control=getattr(panel,name,None)
+            if control is not None:
+                assert len(control.toolTip())>=len(description)-8, (name, control.toolTip())
+                assert max(map(len,control.toolTip().splitlines()))<=82, name
+                if isinstance(control,QComboBox):
+                    for i in range(control.count()):
+                        assert len(control.itemData(i,Qt.ItemDataRole.ToolTipRole))>5, (name,i)
+        for control in [*panel.findChildren(QSpinBox), *panel.findChildren(QDoubleSpinBox), *panel.findChildren(QComboBox), *panel.findChildren(QCheckBox), *panel.findChildren(QLineEdit)]:
+            if control.objectName() in ("BreakGeneratorSpin","BreakGeneratorCombo","BreakGeneratorInput") or isinstance(control,QCheckBox):
+                assert len(control.toolTip())>30, control.objectName()
+        for label in panel.findChildren(QLabel):
+            if label.objectName() in ("KnobLabel","KnobValue","BreakGeneratorGroupTitle","BreakGeneratorFieldLabel"):
+                assert len(label.toolTip())>20, label.text()
+        assert "3, 7, 11 et 15" in panel.swing_slider.toolTip()
+        assert "Hybrid" in panel.motif_density_slider.toolTip()
+        assert "silences" in panel.breath_slider.toolTip()
+        assert "35 %" in panel.swing_slider.toolTip()
+        assert "x4" in panel.repeat_rate_slider.toolTip() and "x2" in panel.repeat_rate_slider.toolTip()
+        assert "minimum effectif 5 %" in panel.gate_slider.toolTip().replace("\n"," ")
+        assert all(panel.tab_widget.tabBar().tabToolTip(i) for i in range(panel.tab_widget.count()))
+        host.resize(640,680); panel.tab_widget.setCurrentIndex(0); QTest.qWait(50)
+        QToolTip.showText(panel.energy_slider.mapToGlobal(QPoint(10,10)),panel.energy_slider.toolTip(),panel.energy_slider)
+        QTest.qWait(80)
+        capture=os.environ.get("SAMPLEROD_INPUT_CAPTURE")
+        if capture:
+            for top in app.topLevelWidgets():
+                if top.windowType()==Qt.WindowType.ToolTip and top.isVisible():
+                    top.grab().save(f"{capture}-{os.environ['QT_SCALE_FACTOR']}-tooltip.png")
+        QToolTip.hideText()
         for width in (360, 640, 900, 1200, 1500):
             host.resize(width,680); QTest.qWait(40)
             for i in range(panel.tab_widget.count()):

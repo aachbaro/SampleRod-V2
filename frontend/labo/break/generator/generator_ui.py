@@ -63,6 +63,7 @@ from .generator_constants import (
 )
 from .knob_widget import KnobWidget
 from .pattern_visual import IntegratedPatternTable
+from .generator_tooltips import apply_generator_tooltips
 
 _MOTIF_STEP_ORDER: tuple = (None, "kick", "snare", "hat", "ghost", "silence")
 _MOTIF_STEP_SHORT: dict = {None: "·", "kick": "K", "snare": "S", "hat": "H", "ghost": "G", "silence": "–"}
@@ -623,6 +624,7 @@ class BreakGeneratorUIBuilder:
             layout.addWidget(self.widget.pattern_frame)
 
         root.addWidget(self.widget.container)
+        apply_generator_tooltips(self.widget)
         self._apply_styles()
         self.widget._refresh_actions()
         self.widget._populate_pattern_table(None)
