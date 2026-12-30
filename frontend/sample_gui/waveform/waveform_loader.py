@@ -35,8 +35,8 @@ class WaveformLoaderThread(QThread):
     def run(self):
         """Charge le fichier audio et emet waveformReady(y, sr, dur)."""
         try:
-            # soundfile retourne (frames, channels) ou (frames,) en mono
-            y, sr = sf.read(self.path, dtype="float32", always_2d=True)
+            # Preserve the documented 1-D mono / channel-first stereo contract.
+            y, sr = sf.read(self.path, dtype="float32", always_2d=False)
             # On transpose en (channels, frames) pour rester compatible avec
             # l'ancien format librosa (n_channels, n_samples)
             y = y.T
