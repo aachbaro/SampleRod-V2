@@ -41,6 +41,7 @@ class SampleCardStatus:
         status_value = str(getattr(entry.status, "value", entry.status))
         c.status_label.setVisible(status_value != "normal")
         c.play_button.setEnabled(entry.capabilities.can_preview)
+        c._apply_responsive_row()
 
     def on_duration_changed(self, sample_id, new_duration: float):
         """Slot du SampleStore: met a jour la duree et le badge de statut."""
@@ -55,3 +56,4 @@ class SampleCardStatus:
             status_value = str(getattr(entry.status, "value", entry.status))
             c.status_label.setVisible(status_value != "normal")
             c.play_button.setEnabled(entry.capabilities.can_preview)
+            c._apply_responsive_row()

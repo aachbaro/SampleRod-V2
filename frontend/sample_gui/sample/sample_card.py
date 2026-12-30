@@ -352,6 +352,7 @@ class SampleCard(QWidget):
             badge.setText("")
             badge.setToolTip("")
             badge.setVisible(False)
+        self._apply_responsive_row()
 
     def _on_key_badge_clicked(self) -> None:
         """Emet findCompatiblesRequested quand on clique le badge de gamme."""
@@ -365,27 +366,32 @@ class SampleCard(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self._apply_responsive_row()
+
+    def _apply_responsive_row(self):
+        if not hasattr(self, "playback"):
+            return
         width = self.width()
-        name_column_width = 180 if width >= 520 else (145 if width >= 440 else 110)
-        self.name_slot.setFixedWidth(name_column_width)
-        entry = self.playback._entry() if hasattr(self, "playback") else None
+        entry = self.playback._entry()
         actionable = bool(entry and str(getattr(entry.status, "value", entry.status)) != "normal")
+        # A stable single badge column leaves the remaining width to the seek bar.
+        available = max(56, min(260, int(width * 0.41)))
+        self.name_slot.setFixedWidth(available)
         self.length_label.setVisible(width >= 330)
-        self.key_badge.setVisible(
-            width >= 430 and bool(getattr(self.sample, "dominant_note", None))
-        )
-        self.key_slot.setVisible(width >= 430)
+        show_key = QSettings("SampleRod", "Main").value(SHOW_KEY_BADGE_KEY, False, type=bool)
+        self.key_badge.setVisible(bool(show_key and getattr(self.sample, "dominant_note", None) and not actionable))
         self.status_label.setVisible(actionable)
-        self.status_slot.setVisible(width >= 500 or actionable)
-        self.playback_slider.setVisible(width >= 400)
-        full_name = str(getattr(self, "_recent_full_name", self.sample.name))
-        checkbox_width = max(0, self.checkbox.maximumWidth())
-        available = max(32, name_column_width - checkbox_width - 8)
-        self.name_label.setText(
-            self.name_label.fontMetrics().elidedText(
-                full_name, Qt.TextElideMode.ElideMiddle, available
-            )
-        )
+        self.status_label.setToolTip(entry.status_label if actionable else "")
+        self.key_slot.setFixedWidth(74 if width >= 330 or actionable else 38)
+        self.key_slot.setVisible(actionable or bool(show_key))
+        self.playback_slider.setVisible(width >= 250)
+        if getattr(self, "isRenaming", False):
+            self.playback_slider.hide()
+            self.length_label.hide()
+            self.key_slot.hide()
+            self.name_slot.setFixedWidth(max(56, width - 122))
+        full_name = str(self.sample.name)
+        self.name_label.setText(full_name)
         self.name_label.setToolTip(full_name)
 
     # ---- Move / combobox

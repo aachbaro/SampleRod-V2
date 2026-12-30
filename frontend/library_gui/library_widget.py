@@ -174,6 +174,8 @@ class LibraryWidget(QWidget):
         self._skip_next_full_table_refresh = False
         self._last_render_signature = None
         self._nav_visible = True
+        self._show_all_narrow_columns = False
+        self._responsive_column_width = -1
         self._nav_last_width = 220
         self._navigation_dirty = False
         self._size_cache: dict[str, int | None] = {}
@@ -235,7 +237,8 @@ class LibraryWidget(QWidget):
         header.setSectionResizeMode(self.COLUMN_INDEX["name"], QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(self.COLUMN_INDEX["folder"], QHeaderView.ResizeMode.Interactive)
         self.table.setColumnWidth(self.COLUMN_INDEX["folder"], 150)
-        self.table.setMinimumWidth(360)
+        self.table.setMinimumWidth(0 if self.embedded_in_reserve else 360)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.table.verticalHeader().setDefaultSectionSize(28)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.viewport().installEventFilter(self)
@@ -260,11 +263,67 @@ class LibraryWidget(QWidget):
             )
             self._column_actions[key] = action
             self.table.setColumnHidden(index, not visible)
+        if self.embedded_in_reserve:
+            menu.addSeparator()
+            detailed = menu.addAction("Toutes les colonnes même en vue étroite")
+            detailed.setCheckable(True)
+            detailed.setChecked(self._show_all_narrow_columns)
+            detailed.toggled.connect(self._set_detailed_columns)
+            self._nav_menu_action = menu.addAction("Afficher / masquer la navigation")
+            self._nav_menu_action.triggered.connect(self.toggle_navigation_visibility)
         self.columns_button.setMenu(menu)
 
     def _set_column_visible(self, column: int, key: str, visible: bool) -> None:
         self.table.setColumnHidden(column, not bool(visible))
         self._qs.setValue(f"{self.COLUMN_VISIBILITY_PREFIX}/{key}", bool(visible))
+        if self.embedded_in_reserve:
+            self._responsive_column_width = -1
+            self._apply_responsive_columns()
+
+    def _set_detailed_columns(self, enabled):
+        self._show_all_narrow_columns = bool(enabled)
+        self._responsive_column_width = -1
+        self._apply_responsive_columns()
+
+    def _apply_responsive_columns(self):
+        if not self.embedded_in_reserve or not hasattr(self, "_column_actions"):
+            return
+        width = self.table.viewport().width()
+        if width == self._responsive_column_width:
+            return
+        self._responsive_column_width = width
+        if width < 360:
+            primary = {"name", "scale", "duration"}
+        elif width < 550:
+            primary = {"name", "scale", "duration", "status"}
+        elif width < 760:
+            primary = {"name", "scale", "duration", "folder", "status"}
+        else:
+            primary = {key for key, _, _ in self.COLUMN_DEFINITIONS}
+        header = self.table.horizontalHeader()
+        header.setMinimumSectionSize(34)
+        for key, label, _default in self.COLUMN_DEFINITIONS:
+            action = self._column_actions[key]
+            allowed = self._show_all_narrow_columns or key in primary
+            action.setToolTip(label if allowed else "Masquée en vue étroite ; activer toutes les colonnes")
+            self.table.setColumnHidden(self.COLUMN_INDEX[key], not (action.isChecked() and allowed))
+        # Content-derived widths can reserve the entire panel for one long
+        # directory/scale. Bound each detail column, leaving a usable name.
+        widths = {"scale": 70, "duration": 62, "status": 84, "folder": 112,
+                  "date": 90, "root": 95, "size": 65, "rms": 58, "note": 74}
+        for key, target in widths.items():
+            idx = self.COLUMN_INDEX[key]
+            header.setSectionResizeMode(idx, QHeaderView.ResizeMode.Interactive)
+            self.table.setColumnWidth(idx, target)
+        visible_detail = sum(target for key, target in widths.items()
+                             if not self.table.isColumnHidden(self.COLUMN_INDEX[key]))
+        name = self.COLUMN_INDEX["name"]
+        if width - visible_detail >= 100:
+            header.setSectionResizeMode(name, QHeaderView.ResizeMode.Stretch)
+        else:
+            header.setSectionResizeMode(name, QHeaderView.ResizeMode.Interactive)
+            self.table.setColumnWidth(name, max(100, width - visible_detail))
+
 
     def _restore_navigation_visibility(self) -> None:
         visible = self._qs.value("library_nav_visible", True, type=bool)
@@ -279,6 +338,10 @@ class LibraryWidget(QWidget):
         else:
             self.nav_toggle_button.set_icon_name("chevron-right")
             self.nav_toggle_button.setToolTip("Afficher la navigation")
+
+    def enable_compact_index(self):
+        if self.embedded_in_reserve:
+            self.set_navigation_visible(False, persist=False)
 
     def toggle_navigation_visibility(self) -> None:
         self.set_navigation_visible(not self._nav_visible)
@@ -1800,6 +1863,8 @@ class LibraryWidget(QWidget):
         bouton gauche enfonce, lance _start_drag_from_selection().
         """
         if watched is self.table.viewport():
+            if event.type() == QEvent.Type.Resize and self.embedded_in_reserve:
+                QTimer.singleShot(0, self._apply_responsive_columns)
             if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
                 self._drag_start_pos = event.position().toPoint()
             elif (

@@ -24,6 +24,7 @@ from frontend.styles import theme
 from frontend.ui import IconButton, themed_icon
 
 from .reserve_capabilities import reserve_capabilities_for
+from .elided_label import ElidedLabel
 from .reserve_entry import ReserveEntry, apply_status_badge
 from .reserve_formatters import (
     format_reserve_date,
@@ -76,6 +77,7 @@ class ReserveInspector(QWidget):
             return
         self._entry = entry
         self.title_label.setText(entry.display_name or os.path.basename(entry.path))
+        self.title_label.setToolTip(entry.display_name or os.path.basename(entry.path))
         self.path_label.setText(entry.path)
         self.path_label.setToolTip(entry.path)
         apply_status_badge(self.status_label, entry.status)
@@ -118,7 +120,7 @@ class ReserveInspector(QWidget):
         root.setSpacing(4)
 
         header = QHBoxLayout()
-        self.title_label = QLabel()
+        self.title_label = ElidedLabel()
         self.title_label.setObjectName("ReserveInspectorTitle")
         self.title_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.status_label = QLabel()
@@ -126,7 +128,7 @@ class ReserveInspector(QWidget):
         header.addWidget(self.status_label)
         root.addLayout(header)
 
-        self.path_label = QLabel()
+        self.path_label = ElidedLabel()
         self.path_label.setObjectName("ReserveInspectorPath")
         self.path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.path_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -143,14 +145,14 @@ class ReserveInspector(QWidget):
             ("rms", "RMS"), ("scale", "Gamme"), ("source", "Source"),
         )):
             row, col = divmod(column, 3)
-            cell = QLabel()
+            cell = ElidedLabel()
             cell.setObjectName("ReserveInspectorMeta")
             self.value_labels[key] = cell
             grid.addWidget(QLabel(caption), row * 2, col)
             grid.addWidget(cell, row * 2 + 1, col)
         root.addWidget(self.metadata_widget)
 
-        self.provenance_label = QLabel()
+        self.provenance_label = ElidedLabel()
         self.provenance_label.setObjectName("ReserveInspectorProvenance")
         root.addWidget(self.provenance_label)
 
@@ -193,6 +195,7 @@ class ReserveInspector(QWidget):
             "dots-vertical", tooltip="Plus d’actions", size="s", parent=self
         )
         self.actions_menu = QMenu(self)
+        self.actions_menu.setMinimumWidth(180)
         self.rename_button = self.actions_menu.addAction(
             themed_icon("pencil", size=16), "Renommer"
         )
@@ -204,11 +207,7 @@ class ReserveInspector(QWidget):
         self.delete_button = self.actions_menu.addAction(
             themed_icon("trash", size=16, color=theme.manager.p.ERROR), "Supprimer"
         )
-        self.more_button.clicked.connect(
-            lambda: self.actions_menu.exec(
-                self.more_button.mapToGlobal(self.more_button.rect().bottomLeft())
-            )
-        )
+        self.more_button.clicked.connect(self._show_actions_menu)
         self.action_buttons = [
             self.play_button, self.restart_button, self.waveform_button,
             self.reveal_button, self.rename_button, self.move_button,
@@ -272,6 +271,15 @@ class ReserveInspector(QWidget):
         self.unindex_button.setEnabled(cap.can_unindex)
         self.delete_button.setEnabled(cap.can_delete)
         self.analyze_button.setEnabled(cap.can_analyze)
+
+    def _show_actions_menu(self):
+        # Open upward from the bottom inspector, clamped to the available screen.
+        hint = self.actions_menu.sizeHint()
+        anchor = self.more_button.mapToGlobal(self.more_button.rect().topLeft())
+        screen = self.more_button.screen().availableGeometry()
+        anchor.setX(max(screen.left(), min(anchor.x(), screen.right() - hint.width())))
+        anchor.setY(max(screen.top(), min(anchor.y() - hint.height(), screen.bottom() - hint.height())))
+        self.actions_menu.exec(anchor)
 
     def _play_pause(self) -> None:
         if self._entry:

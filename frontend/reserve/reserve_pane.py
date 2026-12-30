@@ -300,7 +300,9 @@ class ReservePane(QWidget):
         self.mode_tabs.currentChanged.connect(self._sync_inspector_from_current_view)
         self.mode_tabs.currentChanged.connect(lambda *_args: QTimer.singleShot(0, self._update_results_summary))
         for widget in (self.directory_widget, self.history_widget, self.indexed_widget):
-            widget.reserveEntrySelected.connect(self.inspector.set_entry)
+            widget.reserveEntrySelected.connect(
+                lambda entry, source=widget: self._on_view_entry_selected(source, entry)
+            )
         self.inspector.entryMutated.connect(lambda *_args: self.refresh_current_view())
         self.inspector.analyzeRequested.connect(self._analyze_entry)
         # Mise a jour du libelle du bouton selon l'onglet/dossier actif
@@ -322,6 +324,15 @@ class ReservePane(QWidget):
         self._refresh_scale_options()
         self._update_batch_btn_label()
         self._sync_inspector_from_current_view()
+
+    def _on_view_entry_selected(self, source, entry):
+        # A hidden list may refresh asynchronously while a tree leaf or a
+        # different Reserve tab is active. The current view owns the inspector.
+        if source is not self.mode_tabs.currentWidget():
+            return
+        if source is self.directory_widget and not source.tree_panel.isHidden():
+            entry = source.current_reserve_entry()
+        self.inspector.set_entry(entry)
 
     def _sync_inspector_from_current_view(self, *_args) -> None:
         current = self.mode_tabs.currentWidget()

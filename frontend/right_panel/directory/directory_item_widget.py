@@ -207,6 +207,17 @@ class DirectoryListItemWidget(QWidget):
             on_find_compatibles=self._on_find_compatibles,
             on_delete=self._on_delete,
         )
+        if getattr(parent_widget, "embedded_in_reserve", False):
+            # Collapse the independent slots into a single shared column.
+            self.layout().removeWidget(self.status_slot)
+            self.status_slot.layout().removeWidget(self.status_badge)
+            self.status_slot.hide()
+            self.key_slot.layout().addWidget(self.status_badge, 1)
+            self.key_slot.layout().setSpacing(0)
+            self.key_slot.setFixedSize(74, 24)
+            self.status_slot = self.key_slot
+            self.layout().setSpacing(5)
+            self.rename_input.setMinimumWidth(48)
         self.playback_slider.sliderPressed.connect(self._on_scrub_started)
         self.playback_slider.sliderMoved.connect(self._on_scrub_moved)
         self.playback_slider.sliderReleased.connect(self._on_scrub_released)
@@ -513,13 +524,13 @@ class DirectoryListItemWidget(QWidget):
         metrics = self.name_label.fontMetrics()
         compact_reserve = bool(getattr(self.parent_widget, "embedded_in_reserve", False))
         if compact_reserve:
-            column_width = 180 if self.width() >= 520 else (145 if self.width() >= 440 else 110)
+            column_width = max(60, min(260, int(self.width() * 0.41)))
             self.name_label.parentWidget().setFixedWidth(column_width)
             available_width = max(32, column_width - 4)
         else:
             available_width = max(32, self.name_label.width() or self.width() - 180)
         self.name_label.setText(
-            metrics.elidedText(self._full_display_name, Qt.TextElideMode.ElideMiddle, available_width)
+            metrics.elidedText(self._full_display_name, Qt.TextElideMode.ElideRight, available_width)
         )
         self.name_label.setToolTip(self.file_path)
 
@@ -572,16 +583,15 @@ class DirectoryListItemWidget(QWidget):
         compact_reserve = bool(getattr(self.parent_widget, "embedded_in_reserve", False))
         if not compact_reserve:
             return
-        self.playback_slider.setVisible(width >= 360)
-        self.duration_chip.setVisible(width >= 280 and bool(self.duration_chip.text()))
-        self.status_slot.setVisible(width >= 500 or str(getattr(self.entry.status, "value", self.entry.status)) != "normal")
-        self.key_slot.setVisible(width >= 390)
-        self.key_badge.setVisible(
-            width >= 390 and bool(self.entry.dominant_note) and self.sample_id is not None
-        )
-        # Les états qui demandent une action restent visibles même étroits.
+        self.playback_slider.setVisible(width >= 240)
+        self.duration_chip.setVisible(width >= 330 and bool(self.duration_chip.text()))
         status_value = str(getattr(self.entry.status, "value", self.entry.status))
-        self.status_badge.setVisible(status_value != "normal")
+        actionable = status_value != "normal"
+        self.key_slot.setVisible(True)
+        self.key_slot.setFixedWidth(74 if width >= 330 or actionable else 38)
+        self.key_badge.setVisible(not actionable and bool(self.entry.dominant_note) and self.sample_id is not None)
+        self.status_badge.setVisible(actionable)
+        self.status_badge.setToolTip(self.entry.status_label)
 
     def keyPressEvent(self, event) -> None:
         key = event.key()

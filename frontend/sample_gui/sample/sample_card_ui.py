@@ -42,6 +42,7 @@ from frontend.sample_gui.waveform.waveform_ui import HoverIconButton
 from frontend.styles import theme
 from frontend.reserve import format_reserve_clock_duration, format_reserve_date, format_reserve_duration
 from frontend.ui import IconButton, themed_icon
+from frontend.reserve.elided_label import ElidedLabel
 
 # Cle QSettings globale : afficher le badge gamme sur toutes les cartes analysees.
 SHOW_KEY_BADGE_KEY = "reserve/show_key_badge"
@@ -82,7 +83,7 @@ class SampleCardUIBuilder:
         c.checkbox.hide()
 
         # Nom / renommage
-        c.name_label = QLabel(c.get_sample_name(), c)
+        c.name_label = ElidedLabel(c.get_sample_name(), c)
         c.name_label.setObjectName("SampleName")
         c.name_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         c.name_label.setMinimumWidth(0)
@@ -93,7 +94,7 @@ class SampleCardUIBuilder:
         c.rename_input = QLineEdit(c.get_sample_name(), c)
         c.rename_input.setObjectName("RenameInput")
         c.rename_input.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-        c.rename_input.setMinimumWidth(200)
+        c.rename_input.setMinimumWidth(48)
         c.rename_input.setMaximumWidth(360)
         c.rename_input.returnPressed.connect(c.submitRename)
 
@@ -235,18 +236,18 @@ class SampleCardUIBuilder:
         key_slot_layout.addWidget(c.key_badge)
 
         # Statut normalisation
-        c.status_label = QLabel("", c)
+        c.status_label = ElidedLabel("", c)
         c.status_label.setObjectName("StatusLabel")
         c.status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         c.status_label.setFixedHeight(22)
         c.status_label.setMaximumWidth(74)
         c.status_label.setVisible(False)
-        c.status_slot = QWidget(c)
-        c.status_slot.setObjectName("SampleCardStatusSlot")
-        c.status_slot.setFixedSize(74, 24)
-        status_slot_layout = QHBoxLayout(c.status_slot)
-        status_slot_layout.setContentsMargins(0, 0, 0, 0)
-        status_slot_layout.addWidget(c.status_label)
+        # One terminal metadata column: status takes precedence over key.
+        c.status_slot = c.key_slot
+        c.key_slot.setFixedSize(74, 24)
+        key_slot_layout.setSpacing(0)
+        key_slot_layout.addWidget(c.status_label, 1)
+        key_slot_layout.setAlignment(c.key_badge, Qt.AlignmentFlag.AlignRight)
 
         # Playback
         c.play_button = self._make_round_btn(
@@ -262,8 +263,8 @@ class SampleCardUIBuilder:
         c.playback_slider.setRange(0, 100)
         c.playback_slider.setValue(0)
         c.playback_slider.setFixedHeight(20)
-        c.playback_slider.setMinimumWidth(80)
-        c.playback_slider.setMaximumWidth(220)
+        c.playback_slider.setMinimumWidth(24)
+        c.playback_slider.setMaximumWidth(16777215)
         c.playback_slider.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
@@ -311,7 +312,7 @@ class SampleCardUIBuilder:
         main_layout.setSpacing(2)
 
         header_layout = QHBoxLayout()
-        header_layout.setSpacing(8)
+        header_layout.setSpacing(5)
         header_layout.addWidget(c.play_button)
         c.name_slot = QWidget(c)
         c.name_slot.setObjectName("SampleCardNameSlot")
@@ -325,7 +326,7 @@ class SampleCardUIBuilder:
         )
         c.name_label.setMinimumWidth(0)
         c.name_label.setToolTip(str(c.sample.name))
-        name_slot_layout.addWidget(c.name_label, 1, alignment=Qt.AlignmentFlag.AlignLeft)
+        name_slot_layout.addWidget(c.name_label, 1)
         name_slot_layout.addWidget(c.rename_input, 1)
         header_layout.addWidget(c.name_slot)
         # Preview directement dans la ligne : sa place est toujours reservee,
@@ -339,7 +340,6 @@ class SampleCardUIBuilder:
         # Vrai vide (pas un QLabel expansif) : cliquer ici = clic sur la card.
         # Colonnes terminales stables : leur largeur ne dépend ni de "C"/"C#",
         # ni du format de durée. Les lignes restent ainsi alignées verticalement.
-        header_layout.addWidget(c.status_slot)
         header_layout.addWidget(c.key_slot)
         header_layout.addWidget(c.options_button)
         main_layout.addLayout(header_layout)

@@ -20,6 +20,7 @@ import os
 
 from PySide6.QtCore import (
     QDir,
+    QSignalBlocker,
     QSettings,
     QTimer,
     Qt,
@@ -29,12 +30,13 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QFileSystemModel,
     QListWidgetItem,
+    QHBoxLayout, QVBoxLayout, QPushButton,
     QSizePolicy,
     QWidget,
 )
 
 from backend.models.AppContext import AppContext
-from backend.services.audio_metadata import normalize_audio_path
+from backend.services.audio_metadata import AUDIO_EXTENSIONS, is_audio_file, normalize_audio_path
 from backend.services.directory_service import DirectoryService
 from frontend.reserve import (
     ReserveActions,
@@ -51,6 +53,7 @@ from .directory_index import DirectoryIndexController
 from .directory_item_widget import DirectoryListItemWidget, DirectorySubfolderRowWidget
 from .directory_list_builder import DirectoryListBuilder
 from .directory_navigation import DirectoryNavigationController
+from .directory_explorer import AudioExplorerTree, ExplorerNavigationController
 from .directory_selection import DirectorySelectionController
 from .directory_store_sync import DirectoryStoreSync
 
@@ -114,7 +117,7 @@ class DirectoryWidget(QWidget):
         self.list_builder = DirectoryListBuilder(self)
         self.filters = DirectoryFilterController(self)
         self.index = DirectoryIndexController(self)
-        self.navigation = DirectoryNavigationController(self)
+        self.navigation = (ExplorerNavigationController(self) if self.embedded_in_reserve else DirectoryNavigationController(self))
         self.selection = DirectorySelectionController(self)
         self._index_status_refresh_timer.timeout.connect(self._refresh_index_status)
 
@@ -140,13 +143,90 @@ class DirectoryWidget(QWidget):
     def _build_ui(self):
         directory_ui.build_directory_widget_ui(self)
         self.list_widget.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        if self.embedded_in_reserve:
+            self._setup_explorer()
         self.detail_widget.hide()
         self.compat_filter_row.setVisible(False)
         theme.manager.themeChanged.connect(self._on_theme_changed)
 
+    def _setup_explorer(self):
+        # The original rich folder list remains accessible for filtered views,
+        # inline actions and sorting. Default to the lazy Ableton-like tree.
+        panel_layout = self.tree_panel.layout()
+        old_tree = self.tree_view
+        panel_layout.removeWidget(old_tree)
+        old_tree.deleteLater()
+        self.tree_view = AudioExplorerTree(self, self.tree_panel)
+        panel_layout.addWidget(self.tree_view)
+        self.tree_panel.setMinimumWidth(0)
+        controls = QHBoxLayout()
+        controls.setSpacing(4)
+        controls.addWidget(self.choose_root_button)
+        self.choose_root_button.show()
+        self.explorer_button = QPushButton("Liste", self)
+        self.explorer_button.setToolTip("Basculer entre l'arborescence et les lignes détaillées")
+        self.explorer_button.clicked.connect(self._toggle_explorer_view)
+        controls.addWidget(self.explorer_button)
+        controls.addStretch(1)
+        self.layout().insertLayout(0, controls)
+        # Keep all list-specific loading/paging controls inside the list
+        # container, including the optional asynchronous loader from local
+        # development. Hidden list updates must not shift the tree viewport.
+        self._explorer_list_host = QWidget(self)
+        list_layout = QVBoxLayout(self._explorer_list_host)
+        list_layout.setContentsMargins(0, 0, 0, 0)
+        list_layout.setSpacing(4)
+        for name in ("loading_label", "loading_progress", "list_widget", "load_more_button"):
+            child = getattr(self, name, None)
+            if child is not None:
+                self.layout().removeWidget(child)
+                list_layout.addWidget(child, 1 if name == "list_widget" else 0)
+        self.layout().addWidget(self._explorer_list_host, 1)
+        self.layout().addWidget(self.tree_panel, 1)
+        self._list_requested = True
+        self._update_explorer_visibility()
+
+    def enable_tree_explorer(self):
+        # Called by the integrated mosaic host; the classic Reserve keeps its legacy list.
+        if self.embedded_in_reserve:
+            self._list_requested = False
+            self._update_explorer_visibility()
+
+    def _toggle_explorer_view(self):
+        self._list_requested = not self._list_requested
+        self._update_explorer_visibility()
+
+    def _show_folder_list(self):
+        self._list_requested = True
+        self._update_explorer_visibility()
+        path = self.tree_view.path()
+        if path:
+            self._select_path(path)
+
+    def _update_explorer_visibility(self):
+        if not self.embedded_in_reserve:
+            return
+        active_filter = bool(
+            self._reserve_query_text or self._reserve_status_filter != "all"
+            or self._reserve_scale_filter != "__all__" or self._compat_filter_scales
+        )
+        show_list = self._list_requested or active_filter
+        self._explorer_list_host.setVisible(show_list)
+        self.list_widget.setVisible(show_list)
+        self.tree_panel.setVisible(not show_list)
+        self.explorer_button.setText("Arbre" if show_list else "Liste")
+        self.explorer_button.setEnabled(not active_filter)
+        self.explorer_button.setToolTip("Résultats filtrés du dossier courant" if active_filter else "Basculer arbre / liste")
+
     def _init_tree_model(self):
         self.fs_model = QFileSystemModel(self)
-        self.fs_model.setFilter(QDir.Filter.AllDirs | QDir.Filter.NoDotAndDotDot)
+        self.fs_model.setReadOnly(True)
+        if self.embedded_in_reserve:
+            self.fs_model.setFilter(QDir.Filter.AllDirs | QDir.Filter.Files | QDir.Filter.NoDotAndDotDot)
+            self.fs_model.setNameFilters(["*" + extension for extension in sorted(AUDIO_EXTENSIONS)])
+            self.fs_model.setNameFilterDisables(False)
+        else:
+            self.fs_model.setFilter(QDir.Filter.AllDirs | QDir.Filter.NoDotAndDotDot)
         self.tree_view.setModel(self.fs_model)
         for column in range(1, self.fs_model.columnCount()):
             self.tree_view.hideColumn(column)
@@ -242,6 +322,8 @@ class DirectoryWidget(QWidget):
         self.filters.on_find_compatibles_requested(sample_id)
 
     def current_reserve_entry(self) -> ReserveEntry | None:
+        if self.embedded_in_reserve and not self.tree_panel.isHidden():
+            return self.tree_view.audio_entry()
         return self.selection.current_reserve_entry()
 
     def open_waveform_for_entry(self, entry: ReserveEntry | None) -> bool:
@@ -252,6 +334,7 @@ class DirectoryWidget(QWidget):
 
     def refresh_list(self):
         self.list_builder.refresh_list()
+        self._update_explorer_visibility()
 
     def remove_paths_from_current_view(self, paths: list[str]) -> None:
         self.list_builder.remove_paths_from_current_view(paths)
@@ -302,7 +385,24 @@ class DirectoryWidget(QWidget):
         self.list_builder._sync_after_widget_removal()
 
     def _on_tree_current_changed(self, current, _previous):
+        if self.embedded_in_reserve:
+            path = normalize_audio_path(self.fs_model.filePath(current))
+            if path and os.path.isfile(path) and is_audio_file(path):
+                parent = os.path.dirname(path)
+                if parent != self.current_dir:
+                    self.open_directory(parent)
+                # Retain this file in tree even after synchronizing the folder.
+                index = self.fs_model.index(path)
+                if index.isValid():
+                    with QSignalBlocker(self.tree_view.selectionModel()):
+                        self.tree_view.setCurrentIndex(index)
+                self._selected_path = path
+                self._select_path(path)
+                self.reserveEntrySelected.emit(self._build_reserve_entry(path))
+                return
         self.navigation._on_tree_current_changed(current, _previous)
+        if self.embedded_in_reserve and not self.tree_panel.isHidden():
+            self.reserveEntrySelected.emit(None)
 
     def _on_tree_expanded(self, index) -> None:
         self.navigation._on_tree_expanded(index)

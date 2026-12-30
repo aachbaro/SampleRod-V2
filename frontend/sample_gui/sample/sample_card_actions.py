@@ -44,6 +44,7 @@ class SampleCardHeaderActions:
         c.cancel_button.setVisible(True)
 
         c.name_label.setVisible(False)
+        c._apply_responsive_row()
 
         c.rename_input.setFocus()
 
@@ -57,6 +58,7 @@ class SampleCardHeaderActions:
         c.cancel_button.setVisible(False)
 
         c.name_label.setVisible(True)
+        c._apply_responsive_row()
 
     def submit_rename(self):
         """Valide le nouveau nom et emet renameSample si le nom a change."""
@@ -71,6 +73,7 @@ class SampleCardHeaderActions:
         c.cancel_button.setVisible(False)
 
         c.name_label.setVisible(True)
+        c._apply_responsive_row()
 
     def on_rename_success(self, sample_id, old_path, new_path):
         """Slot: met a jour le sample.name/path et repasse en affichage normal."""
