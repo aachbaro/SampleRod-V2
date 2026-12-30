@@ -167,6 +167,8 @@ class BreakGeneratorExportController:
                 float(payload.duration_s or 0.0),
             )
             self.widget.statusChanged.emit(message)
+        elif self.widget._render_request_mode == "preview_cancelled":
+            pass  # Keep a reusable cache, never start stopped playback.
         elif self.widget._render_request_mode == "artifact_range":
             self._emit_range_artifact(payload)
         else:

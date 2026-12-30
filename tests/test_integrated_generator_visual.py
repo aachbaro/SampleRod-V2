@@ -58,11 +58,16 @@ def child():
     slices = tuple(DrumSlice(h.index,h.start_s,h.end_s,h.label,.9,"","" ) for h in hits)
     analysis = DrumAnalysisResult(str(path),"test","test","test",1.,1.,sr,140.,1.,1.,len(hits),1.,(),slices,
                                   SimpleNamespace(transient_hits=tuple(hits), hit_sequences=()))
-    # Player dummy intentionally raises if the silent waveform operation attempts playback.
+    # Native pygame dummy output, isolated synthetic file only.
+    import pygame
+    pygame.mixer.init()
     class Player:
         current_sample_path = ""; is_playing = False; is_paused = False; current_sample_id = None
-        def clear_audio(self,*_,**__): raise AssertionError("Unexpected playback stop")
-        def play(self,*_,**__): raise AssertionError("Unexpected playback")
+        def clear_audio(self,*_,**__):
+            pygame.mixer.music.stop(); self.is_playing = False; self.current_sample_path = ""
+        def set_up_audio(self, sid, path, duration):
+            assert Path(path).resolve().is_relative_to(root)
+            pygame.mixer.music.load(path); self.current_sample_id = sid; self.current_sample_path = path
     ctx = SimpleNamespace(audio_player=Player()); service = DrumAnalysisService(ctx)
     # Real native Break parent matters: its medium-grey surface previously
     # leaked through the transparent generator and exposed square QSS edges.
@@ -88,22 +93,18 @@ def child():
         panel.set_analysis_result(analysis); panel.generate_button.click()
         for _ in range(500):
             QTest.qWait(30)
-            if panel.rendered_waveform._peaks is not None: break
+            if panel._generated_pattern is not None: break
         assert panel._generated_pattern is not None, diagnostics
         QTest.qWait(70)
         assert panel.grab().toImage().pixelColor(2,2).name() == theme.manager.p.BG_CARD
         primary = panel.generate_button.grab().toImage()
         assert primary.pixelColor(0,0).name() != "#f8d96e"
         assert primary.pixelColor(primary.width()//2,3).name() == "#f8d96e"
-        assert panel.rendered_waveform._peaks is not None, diagnostics
-        assert len(panel.rendered_waveform._peaks[0]) > 50
-        assert max(panel.rendered_waveform._peaks[1]) > .02
-        assert panel.rendered_waveform.duration > 0
-        assert not artifacts, "Silent waveform created an artifact"
-        assert not panel._active_preview_path, "Silent waveform started playback"
-        assert panel._preview_temp_path and Path(panel._preview_temp_path).resolve().is_relative_to(root)
-        cached = panel._preview_temp_path
-        panel.waveform_button.click(); assert panel._preview_temp_path == cached
+        assert not hasattr(panel, "rendered_waveform")
+        assert panel.preview_button._icon_name == "player-play" and panel.stop_button._icon_name == "player-stop"
+        assert not artifacts and not panel._active_preview_path
+        assert not panel._preview_temp_path and not panel._render_busy
+        assert panel.pattern_table.mapTo(panel,QPoint(0,0)).y() < panel.generate_button.mapTo(panel,QPoint(0,0)).y() < panel.controls_frame.mapTo(panel,QPoint(0,0)).y()
         for width in (360, 460, 640, 920):
             host.resize(width,750); QTest.qWait(50)
             assert host.width() <= width
@@ -127,8 +128,40 @@ def child():
         assert panel._pattern_step_anchors[1] == "kick"
         QTest.mouseClick(table.cellWidget(1,1), Qt.MouseButton.LeftButton)
         assert 2 in panel._pattern_locked_steps
-        panel.pattern._preview_selection_range(2, 4)
+        header = table.horizontalHeader()
+        view = header.viewport()
+        point = lambda c: QPoint(header.sectionViewportPosition(c) + header.sectionSize(c)//2, 9)
+        QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=point(1))
+        QTest.mouseMove(view, point(3), 25)
+        QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=point(3))
         assert panel._pattern_loop_range == (2,4)
+        assert table.horizontalHeaderItem(2).background().color().name() == "#346a83"
+        capture = os.environ.get("SAMPLEROD_GENERATOR_CAPTURE")
+        if capture:
+            table.grab().save(str(Path(capture).with_name(Path(capture).stem+"-selected.png")))
+        for _ in range(500):
+            QTest.qWait(20)
+            if panel._active_preview_path: break
+        assert panel._active_preview_request == {"kind":"loop_range", "start_step":2, "end_step":4}, diagnostics
+        assert panel._active_preview_path and panel._is_preview_playing()
+        panel.stop_button.click(); assert not panel._active_preview_path
+        QTest.qWait(200)
+        panel.preview_button.click(); assert panel._active_preview_request["kind"] == "loop_range"
+        QTest.qWait(200); panel.stop_button.click()
+        QTest.mouseClick(view, Qt.MouseButton.LeftButton, pos=point(2)); QTest.qWait(50)
+        from PySide6.QtWidgets import QMenu
+        menu = app.activePopupWidget()
+        assert isinstance(menu, QMenu) and not artifacts
+        assert panel._pattern_loop_range == (2,4)
+        export = menu.actions()[0]; assert "Exporter la boucle" in export.text()
+        export.trigger(); menu.close()
+        for _ in range(500):
+            QTest.qWait(20)
+            if artifacts: break
+        assert len(artifacts) == 1, diagnostics
+        artifact = artifacts[0]
+        assert artifact.metadata["start_step"] == 2 and artifact.metadata["end_step"] == 4
+        assert Path(artifact.temp_path).resolve().is_relative_to(root)
         panel.pattern.set_playhead_step(3)
         assert table.item(2,2).background().color().name() == "#f0c05a"
         panel.pattern.set_playhead_step(None)
@@ -166,10 +199,10 @@ def child():
         from backend.services.drum_analysis_service import DrumGeneratedPatternResult
         service.patternGenerated.emit(DrumGeneratedPatternResult(str(path),140.,False,old))
         assert panel._generated_pattern is None
-        assert panel.rendered_waveform._peaks is None
+        assert not panel._preview_temp_path
         print("Generator visual passed")
     finally:
-        service.shutdown(); panel._preview_refresh_timer.stop(); host.close(); QTest.qWait(50)
+        service.shutdown(); panel._preview_refresh_timer.stop(); host.close(); QTest.qWait(50); pygame.mixer.quit()
 
 
 if __name__ == "__main__":

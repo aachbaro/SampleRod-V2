@@ -141,8 +141,8 @@ class BreakGeneratorPanel(QWidget):
         self.generate_button.clicked.connect(self._generate_pattern)
         self.preview_button.clicked.connect(self._preview_pattern)
         self.render_button.clicked.connect(self._render_pattern_artifact)
-        if hasattr(self, "waveform_button"):
-            self.waveform_button.clicked.connect(self._render_generated_waveform)
+        if hasattr(self, "stop_button"):
+            self.stop_button.clicked.connect(self._stop_preview)
 
         generation_controls = (
             self.mode_combo,

@@ -37,7 +37,7 @@ from backend.services.drum_analysis_service import (
     DEFAULT_PATTERN_TAIL_MODE,
 )
 from frontend.styles import theme
-from frontend.ui import icon_qss_url, FlowLayout
+from frontend.ui import icon_qss_url, FlowLayout, IconButton
 from frontend.ui.rounded_surfaces import RoundedPushButton
 
 from .generator_constants import (
@@ -58,7 +58,6 @@ from .generator_constants import (
     SNARE_STRETCH_CURVE_OPTIONS,
 )
 from .knob_widget import KnobWidget
-from .generated_waveform import GeneratedWaveformPreview
 from .pattern_visual import IntegratedPatternTable
 
 _MOTIF_STEP_ORDER: tuple = (None, "kick", "snare", "hat", "ghost", "silence")
@@ -123,18 +122,28 @@ class BreakGeneratorUIBuilder:
         self.widget.generate_button.setObjectName("BreakGeneratorAction")
         if self.integrated:
             self.widget.generate_button.setProperty("primaryAction", True)
-        self.widget.preview_button = QPushButton("▶  Preview")
+        self.widget.preview_button = IconButton("player-play", size="s") if self.integrated else QPushButton("▶  Preview")
         self.widget.preview_button.setObjectName("BreakGeneratorAction")
-        self.widget.render_button = QPushButton("Rendre artefact")
+        self.widget.render_button = RoundedPushButton("Exporter") if self.integrated else QPushButton("Rendre artefact")
         self.widget.render_button.setObjectName("BreakGeneratorAction")
 
         actions.addWidget(self.widget.generate_button)
         actions.addWidget(self.widget.preview_button)
+        if self.integrated:
+            self.widget.preview_button.setToolTip("Lire le pattern ou la boucle sélectionnée")
+            self.widget.stop_button = IconButton("player-stop", size="s")
+            self.widget.stop_button.setObjectName("BreakGeneratorAction")
+            self.widget.preview_button.setCheckable(True)
+            self.widget.stop_button.setToolTip("Arrêter la lecture")
+            for button in (self.widget.preview_button, self.widget.stop_button):
+                button.setFixedSize(28, 28)
+            actions.addWidget(self.widget.stop_button)
+            self.widget.render_button.setToolTip("Exporter le pattern en artefact")
+            actions.addStretch(1)
         actions.addWidget(self.widget.render_button)
 
         if self.integrated:
-            header.addLayout(actions, 0)
-            header.addStretch(1)
+            header.addLayout(actions, 1)
             self.widget.title_label.setParent(self.widget.container)
         else:
             header.addLayout(title_col, 1)
@@ -519,28 +528,27 @@ class BreakGeneratorUIBuilder:
             QTableWidget.ScrollMode.ScrollPerPixel
         )
 
-        pattern_layout.addWidget(self.widget.pattern_title)
-        pattern_layout.addWidget(self.widget.pattern_summary)
-        pattern_layout.addWidget(self.widget.pattern_interaction_label)
-        pattern_layout.addWidget(self.widget.pattern_table)
-
-        layout.addLayout(header)
-        layout.addWidget(self.widget.controls_frame)
         if self.integrated:
-            self.widget.rendered_waveform = GeneratedWaveformPreview()
-            self.widget.waveform_button = QPushButton("Actualiser la forme d’onde")
-            self.widget.waveform_button.setObjectName("BreakGeneratorAction")
-            self.widget.waveform_button.setToolTip("Rendu silencieux : ni lecture ni artefact")
-            wave_row = QHBoxLayout()
-            wave_title = QLabel("Forme d’onde du break")
-            wave_title.setObjectName("BreakSectionTitle")
-            wave_row.addWidget(wave_title); wave_row.addStretch()
-            wave_row.addWidget(self.widget.waveform_button)
-            pattern_layout.addLayout(wave_row)
-            pattern_layout.addWidget(self.widget.rendered_waveform)
+            self.widget.pattern_frame.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+            pattern_layout.setContentsMargins(0,0,0,0)
+            pattern_layout.setSpacing(4)
+            pattern_layout.addWidget(self.widget.pattern_table)
+            pattern_layout.addLayout(header)
+            pattern_layout.addWidget(self.widget.pattern_summary)
+            pattern_layout.addWidget(self.widget.pattern_interaction_label)
+            self.widget.pattern_title.hide()
+            self.widget.pattern_title.setParent(self.widget.pattern_frame)
             layout.addWidget(self.widget.pattern_frame)
+            layout.addWidget(self.widget.controls_frame)
             layout.addWidget(self.widget.tab_widget)
+            layout.addStretch(1)
         else:
+            pattern_layout.addWidget(self.widget.pattern_title)
+            pattern_layout.addWidget(self.widget.pattern_summary)
+            pattern_layout.addWidget(self.widget.pattern_interaction_label)
+            pattern_layout.addWidget(self.widget.pattern_table)
+            layout.addLayout(header)
+            layout.addWidget(self.widget.controls_frame)
             layout.addWidget(self.widget.tab_widget)
             layout.addWidget(self.widget.pattern_frame)
 

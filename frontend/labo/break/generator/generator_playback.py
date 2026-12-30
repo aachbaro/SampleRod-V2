@@ -29,7 +29,11 @@ class BreakGeneratorPlaybackController:
 
     def _preview_pattern(self) -> None:
         if self._is_preview_playing():
-            self._stop_preview()
+            if not hasattr(self.widget, "stop_button"):
+                self._stop_preview()
+            return
+        if hasattr(self.widget, "stop_button") and self.widget._pattern_loop_range is not None:
+            self._preview_pattern_loop_range(*self.widget._pattern_loop_range)
             return
         self._queue_preview_request({"kind": "full"})
 
@@ -479,6 +483,11 @@ class BreakGeneratorPlaybackController:
         self._start_preview_clip(path, duration_s, loop=True)
 
     def _stop_preview(self) -> None:
+        if hasattr(self.widget, "stop_button") and self.widget._render_request_mode == "preview":
+            self.widget._render_request_mode = "preview_cancelled"
+            self.widget._preview_request = None
+            self.widget._live_bpm_timer.stop()
+            self.widget._live_bpm_pending = False
         if not self.widget._active_preview_path:
             return
         player = self.widget.app_context.audio_player
@@ -500,6 +509,11 @@ class BreakGeneratorPlaybackController:
         self.widget.pattern.set_playhead_step(None)
 
     def _refresh_preview_button(self) -> None:
+        if hasattr(self.widget, "stop_button"):
+            self.widget._refresh_actions()
+            self.widget.preview_button.setChecked(self._is_preview_playing())
+            self.widget.preview_button.update()
+            return
         if self._is_preview_playing():
             self.widget.preview_button.setText("Stop")
             self.widget.preview_button.setProperty(

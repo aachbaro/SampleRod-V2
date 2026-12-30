@@ -62,6 +62,7 @@ class PatternHeaderSelector(QObject):
         self._anchor_step: int | None = None
         self._current_step: int | None = None
         self._dragged = False
+        self._pressed_selected = False
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 (API Qt)
         kind = event.type()
@@ -76,7 +77,10 @@ class PatternHeaderSelector(QObject):
                 self._anchor_step = step
                 self._current_step = step
                 self._dragged = False
-                self._controller._preview_selection_range(step, step)
+                selected = self._controller.widget._pattern_loop_range
+                self._pressed_selected = isinstance(self._controller.widget.pattern_table, IntegratedPatternTable) and selected is not None and selected[0] <= step <= selected[1]
+                if not self._pressed_selected:
+                    self._controller._preview_selection_range(step, step)
                 return True
             return False
 
@@ -96,7 +100,12 @@ class PatternHeaderSelector(QObject):
             self._anchor_step = None
             self._current_step = None
             self._dragged = False
-            self._controller._commit_selection_range(anchor, step, dragged=dragged)
+            pressed_selected = self._pressed_selected
+            self._pressed_selected = False
+            if pressed_selected and not dragged and anchor == step:
+                self._controller._open_loop_export_menu(event)
+            else:
+                self._controller._commit_selection_range(anchor, step, dragged=dragged)
             return True
 
         return False
@@ -435,11 +444,14 @@ class BreakGeneratorPatternController:
         )
         has_pattern = self.widget._generated_pattern is not None
         can_use_pattern = has_pattern and not self.widget._pattern_dirty and not self.widget._render_busy
-        self.widget.generate_button.setEnabled(has_analysis and not self.widget._generation_busy and not (self.widget._render_busy and hasattr(self.widget, "rendered_waveform")))
+        self.widget.generate_button.setEnabled(has_analysis and not self.widget._generation_busy and not (self.widget._render_busy and isinstance(self.widget.pattern_table, IntegratedPatternTable)))
         self.widget.preview_button.setEnabled(
             (can_use_pattern and not self.widget._generation_busy) or self.widget._is_preview_playing()
         )
         self.widget.render_button.setEnabled(can_use_pattern and not self.widget._generation_busy)
+        if hasattr(self.widget, "stop_button"):
+            self.widget.preview_button.setEnabled(can_use_pattern and not self.widget._generation_busy and not self.widget._is_preview_playing())
+            self.widget.stop_button.setEnabled(self.widget._is_preview_playing() or self.widget._render_request_mode == "preview")
         if hasattr(self.widget, "waveform_button"):
             self.widget.waveform_button.setEnabled(can_use_pattern and not self.widget._generation_busy)
 
@@ -735,6 +747,17 @@ class BreakGeneratorPatternController:
             return int(fallback_step), int(fallback_step)
         return None
 
+    def _open_loop_export_menu(self, event) -> None:
+        step_range = self.widget._pattern_loop_range
+        if step_range is None or self.widget._generated_pattern is None:
+            return
+        menu = QMenu(self.widget.pattern_table)
+        action = menu.addAction("Exporter la boucle en artefact")
+        action.setEnabled(not self.widget._pattern_dirty and not self.widget._render_busy)
+        action.triggered.connect(lambda _checked=False: self.widget._render_range_artifact(*step_range))
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(event.globalPosition().toPoint() if hasattr(event, "globalPosition") else event.globalPos())
+
     def _on_header_context_menu(self, step: int | None, event) -> None:
         """Menu clic-droit sur les numeros : figer ou exporter la selection."""
         if self.widget._generated_pattern is None:
@@ -921,8 +944,8 @@ class BreakGeneratorPatternController:
             base_header_fg = QColor(theme.manager.p.TEXT_MUTED if integrated else "#9aa4b2")
             if loop_range is not None and loop_range[0] <= step_index <= loop_range[1]:
                 strength = 0.55 if step_index in {loop_range[0], loop_range[1]} else 0.4
-                base_header_bg = self._blend_color(base_header_bg, QColor("#285266"), strength)
-                base_header_fg = QColor(theme.manager.p.TEXT if integrated else "#d9f3ff")
+                base_header_bg = QColor("#346a83") if integrated else self._blend_color(base_header_bg, QColor("#285266"), strength)
+                base_header_fg = QColor("#ffffff" if integrated else "#d9f3ff")
             elif loop_range is None and anchor_step == step_index:
                 base_header_bg = self._blend_color(base_header_bg, QColor("#70552a"), 0.45)
                 base_header_fg = QColor(theme.manager.p.TEXT if integrated else "#ffe4ad")
