@@ -126,6 +126,8 @@ class BreakAnalysisController:
             return
         self.widget.split_button.setEnabled(False)
         self.widget.analyze_button.setEnabled(False)
+        self.widget._request_is_manual = False
+        self.widget._requested_marker_snapshot = self.widget.hits_table.marker_snapshot()
         self.widget._analysis_prompt_busy = True
         self.widget.ui._refresh_analysis_prompt()
         self.widget.status_label.setText("Detection des transients et estimation du BPM...")
@@ -180,6 +182,8 @@ class BreakAnalysisController:
                 slices=(),
             )
 
+        self.widget._request_is_manual = True
+        self.widget._requested_marker_snapshot = self.widget.hits_table.marker_snapshot()
         self.widget._break_service.reanalyze_from_markers(result, markers)
 
     def _get_current_markers(self) -> list[float]:
@@ -292,6 +296,24 @@ class BreakAnalysisController:
         if not self.widget._matches_path(result.source_path):
             return
         self.widget._analysis_prompt_busy = False
+        snapshot = getattr(self.widget, "_requested_marker_snapshot", None)
+        self.widget._requested_marker_snapshot = None
+        if snapshot is not None and snapshot != self.widget.hits_table.marker_snapshot():
+            self.widget.status_label.setText("Marqueurs modifiés pendant l’analyse. Relance l’analyse.")
+            self.widget._refresh_actions()
+            return
+        manual = getattr(self.widget, "_request_is_manual", False)
+        self.widget._request_is_manual = False
+        if manual and snapshot is not None:
+            detected = tuple(round(float(ds.start_s), 6) for ds in result.slices)
+            if len(detected) != len(snapshot) or any(abs(x-y)>1e-4 for x,y in zip(detected,snapshot)):
+                reconciled = self.widget._break_service.reconcile_marker_slices(
+                    result, snapshot, duration=float(self.widget._waveform_widget.duration))
+                if reconciled is None:
+                    self.widget.status_label.setText("Analyse partielle : les marqueurs sont conservés. Réessaie leur classification.")
+                    self.widget._refresh_actions()
+                    return
+                result = reconciled
         self._apply_analysis_result(result, persist=True)
         bpm_str = f" — BPM {result.tempo_bpm:.1f}" if result.tempo_bpm > 1.0 else ""
         restored = self._restored_manual_label_count(result)
@@ -322,5 +344,7 @@ class BreakAnalysisController:
         if path and not self.widget._matches_path(path):
             return
         self.widget._analysis_prompt_busy = False
+        self.widget._requested_marker_snapshot = None
+        self.widget._request_is_manual = False
         self.widget.status_label.setText(f"Analyse impossible: {message}")
         self.widget._refresh_actions()

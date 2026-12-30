@@ -96,6 +96,50 @@ class BreakSliceEditsTests(unittest.TestCase):
     def test_merge_ignores_an_unknown_index(self):
         self.assertIsNone(self.service.merge_slice_into_previous(self.result, 99))
 
+    def test_native_marker_merge_keeps_surviving_classes_and_actual_bounds(self):
+        merged = self.service.reconcile_marker_slices(self.result, [0., .5], duration=.75)
+        self.assertEqual([(s.start_s, s.end_s, s.label) for s in merged.slices],
+                         [(0., .5, "kick"), (.5, .75, "kick")])
+        first_removed = self.service.reconcile_marker_slices(self.result, [.25, .5], duration=.75)
+        self.assertEqual([(s.start_s, s.end_s, s.label) for s in first_removed.slices],
+                         [(.25, .5, "closed_hat"), (.5, .75, "kick")])
+
+    def test_silent_manual_segment_is_retained_and_not_classified_as_a_drum(self):
+        path = str(Path(self._tmp.name) / "silence.wav")
+        audio = np.zeros(_SR, dtype=np.float32)
+        audio[:_SR//4] = _click(.25, 60., 25.)
+        sf.write(path, audio, _SR)
+        detected = replace(self.result, source_path=path, duration_s=1.,
+                           slices=(_slice(1, 0., .5, "kick"),), onset_count=1)
+        actual = self.service.reconcile_marker_slices(detected, [0., .5], duration=1.)
+        self.assertEqual([s.label for s in actual.slices], ["kick", "silence"])
+        self.assertEqual(actual.slices[1].confidence, 0.)
+        self.assertEqual(actual.slices[1].end_s, 1.)
+
+    def test_silence_slices_are_not_pattern_sources(self):
+        from backend.services.drum_analysis_service import (
+            _DrumPatternGenerationWorker, adapt_drum_detection_result,
+        )
+        from prototypes.drum_detector.analyzer import detect_drum_from_markers
+        path = str(Path(self._tmp.name) / "test-pattern.wav")
+        audio = np.concatenate([_click(.25,60.,25.), _click(.25,6000.,60.),
+                                _click(.25,50.,25.), np.zeros(_SR//4, dtype=np.float32)])
+        sf.write(path,audio,_SR)
+        raw = detect_drum_from_markers(audio,_SR,[0.,.25,.5,.75],source_path=path)
+        public = adapt_drum_detection_result(raw, split_density=DEFAULT_SPLIT_DENSITY)
+        result = self.service.reconcile_marker_slices(public, [0.,.25,.5,.75], duration=1.)
+        self.assertEqual(result.slices[-1].label, "silence")
+        worker = _DrumPatternGenerationWorker(result, {"seed": 13}, target_bpm=120., use_hybrid=False)
+        patterns, failures = [], []
+        worker.patternReady.connect(patterns.append)
+        worker.patternFailed.connect(lambda _p,msg: failures.append(msg))
+        worker.run()
+        self.assertFalse(failures)
+        self.assertEqual(len(patterns),1)
+        source_ids = {step.source_hit_index for step in patterns[0].pattern.steps if step.source_hit_index is not None}
+        self.assertTrue(source_ids)
+        self.assertNotIn(result.slices[-1].index, source_ids)
+
     # -- Ajout d'un marqueur ------------------------------------------------
     def test_adding_a_marker_splits_and_classifies_in_place(self):
         updated = self.service.split_slice_at(self.result, 0.125)

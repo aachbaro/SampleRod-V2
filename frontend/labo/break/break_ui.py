@@ -412,10 +412,9 @@ class BreakUIBuilder:
         self.widget._play_btn.setEnabled(has_path and ready)
         self.widget._pause_btn.setEnabled(has_path and ready)
         self.widget._stop_btn.setEnabled(has_path and ready)
-        self.widget.split_button.setEnabled(has_path and ready)
-        self.widget.analyze_button.setEnabled(
-            bool(self.widget._current_path) and bool(self.widget._get_current_markers())
-        )
+        busy = self.widget._analysis_prompt_busy
+        self.widget.split_button.setEnabled(has_path and ready and not busy)
+        self.widget.analyze_button.setEnabled(has_path and ready and not busy and bool(self.widget._get_current_markers()))
         self.widget._fill_btn.setEnabled(self.widget._has_valid_fill_interval())
         self._refresh_manual_label_action()
         self.widget._tp_play_btn.setEnabled(can_quantize)
@@ -423,8 +422,9 @@ class BreakUIBuilder:
         self.widget.bpm_spin.setEnabled(analyzed)
         self.widget.grid_combo.setEnabled(analyzed)
         self.widget.strength_slider.setEnabled(analyzed)
-        self.widget.quantize_preview_button.setEnabled(can_quantize)
-        self.widget.quantize_button.setEnabled(can_quantize)
+        quantize_ready = can_quantize and getattr(self.widget, "_quantize_inflight_signature", None) is None
+        self.widget.quantize_preview_button.setEnabled(quantize_ready)
+        self.widget.quantize_button.setEnabled(quantize_ready)
         self._refresh_analysis_prompt()
 
     def _refresh_manual_label_action(self) -> None:

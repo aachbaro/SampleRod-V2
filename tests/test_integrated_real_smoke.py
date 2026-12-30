@@ -239,6 +239,39 @@ def child():
             assert break_editor._play_btn.width() == break_editor._play_btn.height() == 28
             assert break_editor._waveform_widget.loudness_button.isHidden()
             assert any("LUFS" in a.text() for a in break_editor._waveform_widget.waveform_options_menu.actions())
+            manual_wave = break_editor._waveform_widget
+            # No automatic slicing prerequisite: the native manual markers
+            # must immediately enable analysis, then the actual local detector
+            # processes the synthetic WAV without touching real audio.
+            for t in (0., .5, 1., 1.5):
+                manual_wave.add_marker(t)
+            assert break_editor.analyze_button.isEnabled()
+            assert "Analyser" in break_editor._empty_label.text()
+            # A native Qt event loop is needed for Python QThread analysis;
+            # polling QTest.qWait alone can starve the worker in this harness.
+            from PySide6.QtCore import QEventLoop, QTimer
+            loop = QEventLoop()
+            timeout = QTimer()
+            timeout.setSingleShot(True)
+            timeout.timeout.connect(loop.quit)
+            def completed(*_args):
+                loop.quit()
+            ctx.drum_analysis.analysisFinished.connect(completed)
+            ctx.drum_analysis.reanalysisFailed.connect(completed)
+            try:
+                with patch.object(ctx.drum_analysis, "reanalyze_from_markers",
+                                  wraps=ctx.drum_analysis.reanalyze_from_markers) as dispatch:
+                    break_editor._empty_label.click()
+                    dispatch.assert_called_once()
+                timeout.start(30000)
+                loop.exec()
+            finally:
+                timeout.stop()
+                ctx.drum_analysis.analysisFinished.disconnect(completed)
+                ctx.drum_analysis.reanalysisFailed.disconnect(completed)
+            assert break_editor._analysis_result is not None, break_editor.status_label.text()
+            assert len(break_editor._hit_rows) == 4, (break_editor.status_label.text(), len(break_editor._hit_rows))
+            assert [round(ds.start_s,3) for ds in break_editor._analysis_result.slices] == [0.,.5,1.,1.5]
             # Apply deterministic detection metadata to the real UI. No external
             # detector/renderer or playback is run by this visual regression.
             from backend.services.drum_analysis_service import DrumAnalysisResult, DrumSlice, DEFAULT_SPLIT_DENSITY
@@ -254,6 +287,22 @@ def child():
             assert not break_editor._hits_scroll.isHidden()
             assert break_editor._empty_label.isHidden()
             assert len(break_editor._hit_rows) == 4
+            before = Path(a).read_bytes()
+            manual_wave.remove_marker(.5)
+            until(lambda: len(break_editor._hit_rows) == 3, "Marker delete left stale hits")
+            edited = break_editor._analysis_result.slices
+            assert [(s.start_s, s.end_s, s.label) for s in edited] == [(0.,1.,"kick"),(1.,1.5,"closed_hat"),(1.5,2.,"perc")]
+            assert break_editor.generator_panel._generated_pattern is None
+            for marker in list(manual_wave.markers):
+                manual_wave.remove_marker(marker)
+            until(lambda: not break_editor._hit_rows and break_editor._analysis_result is None,
+                  "Deleting all markers did not clear the hit list")
+            assert break_editor._hits_scroll.isHidden()
+            assert break_editor._empty_label.isEnabled()
+            assert Path(a).read_bytes() == before
+            assert ctx.drum_analysis.load_cached(a) is None
+            # Restore test fixture for visual screenshot and restart checks.
+            break_editor._apply_analysis_result(result, persist=False)
             stem = ws.open_module("stems")
             assert stem is not None and not stem.service.is_available()
             assert stem.service._thread is None

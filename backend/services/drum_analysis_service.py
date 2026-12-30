@@ -542,6 +542,15 @@ class _DrumPatternGenerationWorker(QThread):
             if raw_result is None:
                 raise ValueError("Analyse brute indisponible pour la generation du pattern")
 
+            # A manual silent slice is useful in the editor and tempo,
+            # but must never become an audible drum source in the generator.
+            audible = tuple(h for h in raw_result.transient_hits if h.label != "silence")
+            if len(audible) != len(raw_result.transient_hits):
+                if not audible:
+                    raise ValueError("Aucun coup audible à générer")
+                raw_result = replace(raw_result, transient_hits=audible,
+                                     onset_count=len(audible), hit_sequences=())
+
             pattern_generator = _load_pattern_generator_module()
             raw_user_motifs = self._params_payload.get("user_motifs") or []
             if raw_user_motifs:
@@ -1191,6 +1200,51 @@ class DrumAnalysisService(QObject):
     # Relancer une analyse complete pour un seul marqueur coute plusieurs
     # secondes : ces deux operations modifient le decoupage en place.
     # ---------------------------------------------------------------------- #
+    def reconcile_marker_slices(self, result, marker_times, *, duration):
+        """Rebuild the native hit list on arbitrary marker removals/batches.
+
+        Exact surviving starts retain their class (merge keeps the left hit).
+        A new boundary is classified from the actual source, never guessed.
+        Dense changes return None so the UI can request explicit reanalysis.
+        """
+        import numpy as np
+        starts = sorted({round(float(t), 6) for t in marker_times if 0 <= t < duration})
+        old = {round(float(ds.start_s), 6): ds for ds in result.slices}
+        if sum(t not in old for t in starts) > 16:
+            return None
+        audio = None
+        slices = []
+        for i, start in enumerate(starts):
+            end = starts[i+1] if i+1 < len(starts) else float(duration)
+            if end - start < 0.005:
+                return None
+            existing = old.get(start)
+            if existing is not None:
+                slices.append(replace(existing, start_s=start, end_s=end))
+                continue
+            try:
+                if audio is None:
+                    audio, sample_rate = sf.read(result.source_path, dtype="float32", always_2d=False)
+                    analyzer = _load_analyzer_module()
+                # The native detector intentionally omits totally silent
+                # segments. A user marker still defines a real slice; expose
+                # it as silence, not a fabricated drum classification.
+                segment = audio[max(0, int(start*sample_rate)):int(end*sample_rate)]
+                if segment.size and float(np.max(np.abs(segment))) <= 1e-5:
+                    slices.append(DrumSlice(index=i+1, start_s=start, end_s=end,
+                        label="silence", confidence=0., role="other", rhythmic_position="subdivision",
+                        secondary_labels=(), layer_score=0.))
+                    continue
+                hit = analyzer.classify_segment(audio, int(sample_rate), start, end)
+                slices.append(DrumSlice(index=i+1, start_s=start, end_s=end,
+                    label=str(hit.label), confidence=float(hit.confidence), role=str(hit.role),
+                    rhythmic_position=str(hit.rhythmic_position), secondary_labels=tuple(hit.secondary_labels),
+                    layer_score=float(hit.layer_score)))
+            except Exception:
+                logger.info("Marker reconciliation: classification unavailable", exc_info=True)
+                return None
+        return self._rebuilt_with_slices(result, slices)
+
     def merge_slice_into_previous(
         self,
         result: DrumAnalysisResult,

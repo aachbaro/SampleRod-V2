@@ -34,10 +34,88 @@ class BreakHitsTableController:
         self._hit_tab_focus_bound = False
         self._badge_spans = ()
         self._flash_line_ref = None
+        self._marker_timer = QTimer(widget) if isinstance(widget, QWidget) else None
+        self._marker_model = None
+        if self._marker_timer is not None:
+            self._marker_timer.setSingleShot(True)
+            self._marker_timer.setInterval(110)
+            self._marker_timer.timeout.connect(self._reconcile_waveform_markers)
         self._flash_timer = QTimer(widget) if isinstance(widget, QWidget) else None
         if self._flash_timer is not None:
             self._flash_timer.setSingleShot(True)
             self._flash_timer.timeout.connect(self._finish_badge_flash)
+
+    def cancel_marker_reconciliation(self):
+        if self._marker_timer is not None:
+            self._marker_timer.stop()
+        model = self._marker_model
+        if model is not None and isValid(model):
+            for signal in (model.rowsInserted, model.rowsRemoved, model.modelReset):
+                try:
+                    signal.disconnect(self._queue_marker_reconciliation)
+                except RuntimeError:
+                    pass
+        self._marker_model = None
+
+    def watch_marker_model(self, waveform):
+        """Every native marker edit (also delete, undo, bulk grid) rebuilds
+        the list. Observe it, not just markerAdded/markerMoved notifications.
+        Debounce drag and batches, then compare actual timestamps.
+        """
+        self.cancel_marker_reconciliation()
+        model = waveform.marker_list.model()
+        self._marker_model = model
+        for signal in (model.rowsInserted, model.rowsRemoved, model.modelReset):
+            signal.connect(self._queue_marker_reconciliation)
+
+    def _queue_marker_reconciliation(self, *_):
+        if self._marker_timer is not None:
+            self._marker_timer.start()
+
+    def marker_snapshot(self):
+        w = self.widget._waveform_widget
+        if w is None:
+            return ()
+        duration = float(getattr(w, "duration", 0.) or 0.)
+        return tuple(sorted({round(float(t), 6) for t in (w.markers or [])
+                             if 0 <= t < duration}))
+
+    def _reconcile_waveform_markers(self):
+        w = self.widget
+        if not w._waveform_ready():
+            return
+        actual = self.marker_snapshot()
+        result = w._analysis_result
+        if result is None:
+            w._refresh_actions()
+            return
+        old = tuple(round(float(ds.start_s), 6) for ds in result.slices)
+        duration = float(w._waveform_widget.duration)
+        if len(actual) == len(old) and all(abs(x-y) <= 1e-4 for x,y in zip(actual,old)) and (not result.slices or abs(float(result.slices[-1].end_s) - duration) < 1e-4):
+            w._refresh_actions()
+            return
+        service = w._break_service
+        if not actual:
+            service.delete_cached(result.source_path)
+            w._clear_analysis()
+            w.status_label.setText("Tous les marqueurs ont été retirés. Nouveau découpage possible.")
+            return
+        # First use the existing move operation for a single moved boundary.
+        removed = [t for t in old if t not in actual]
+        added = [t for t in actual if t not in old]
+        if len(removed) == len(added) == 1 and len(actual) == len(old):
+            if old.index(removed[0]) == actual.index(added[0]):
+                self._on_marker_moved(removed[0], added[0])
+                if w._analysis_result is not None and tuple(round(float(ds.start_s), 6) for ds in w._analysis_result.slices) == actual:
+                    return
+        updated = (service.reconcile_marker_slices(result, actual, duration=duration)
+                   if abs(float(result.duration_s)-duration) < 1e-4 else None)
+        if updated is None:
+            service.delete_cached(result.source_path)
+            w._clear_analysis()
+            w.status_label.setText("Découpage modifié. Analyse les marqueurs pour reconstruire les coups.")
+            return
+        self._commit_updated_result(updated, status_message=f"{len(updated.slices)} slices · découpage actualisé.")
 
     def _focus_hit_list(self, *_args) -> None:
         rows = self.widget._hit_rows
@@ -375,6 +453,9 @@ class BreakHitsTableController:
         `rebuild_rows=False` quand l'appelant a deja mis la liste a jour lui-
         meme (un simple changement de label, par exemple).
         """
+        if self.widget._analysis_result is not updated_result:
+            self.widget._stop_tempo_preview()
+            self.widget._quantized_preview_signature = None
         self.widget._analysis_result = updated_result
         if rebuild_rows:
             self._rebuild_hits_table(updated_result)
@@ -383,6 +464,8 @@ class BreakHitsTableController:
         self.widget._refresh_quantized_projection()
         self.widget.generator_panel.set_analysis_result(updated_result)
         self.widget._break_service.cache_result(updated_result)
+        self.widget._update_header_meta()
+        self.widget._update_slices_label()
         if status_message:
             self.widget.status_label.setText(status_message)
         self.widget._refresh_actions()
@@ -443,6 +526,13 @@ class BreakHitsTableController:
         if ds is None:
             return
 
+        if len(result.slices) == 1:
+            w = self.widget._waveform_widget
+            if w is not None:
+                w.remove_marker(float(ds.start_s))
+            self.widget._break_service.delete_cached(result.source_path)
+            self.widget._clear_analysis()
+            return
         merged = self.widget._break_service.merge_slice_into_previous(result, int(hit_index))
         if merged is None:
             self.widget.status_label.setText(
@@ -453,7 +543,10 @@ class BreakHitsTableController:
         w = self.widget._waveform_widget
         if w is not None:
             try:
-                w.remove_marker(float(ds.start_s))
+                if int(hit_index) == 1 and len(result.slices) > 1:
+                    w.remove_marker(float(result.slices[1].start_s))
+                else:
+                    w.remove_marker(float(ds.start_s))
             except Exception:
                 pass
         if self.widget._selected_hit_index == hit_index:
@@ -493,6 +586,7 @@ class BreakHitsTableController:
         if moved_label is not None:
             service.drop_manual_label(result.source_path, float(from_s))
             service.set_manual_label(result.source_path, float(to_s), overrides[moved_label])
+        updated = service.apply_manual_labels(updated)
         self._commit_updated_result(
             updated,
             status_message=(
@@ -520,6 +614,7 @@ class BreakHitsTableController:
             (s for s in updated.slices if abs(float(s.start_s) - float(position_s)) < 1e-6),
             None,
         )
+        updated = self.widget._break_service.apply_manual_labels(updated)
         label = new_slice.label.replace("_", " ") if new_slice is not None else "?"
         self._commit_updated_result(
             updated,

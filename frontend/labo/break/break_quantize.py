@@ -39,6 +39,12 @@ class BreakQuantizeController:
         if not self.widget._matches_path(preview.source_path):
             return
         signature = self._current_quantized_preview_signature()
+        requested = getattr(self.widget, "_quantize_inflight_signature", None)
+        self.widget._quantize_inflight_signature = None
+        if requested is None or requested != signature or self.widget._quantize_request_mode is None:
+            self.widget._quantize_request_mode = None
+            self.widget._refresh_actions()
+            return
         self.widget._quantized_preview_signature = signature
         self.widget._quantized_preview_path = preview.temp_path
         self.widget._quantized_preview_duration_s = float(preview.duration_s or 0.0)
@@ -77,6 +83,7 @@ class BreakQuantizeController:
         if path and not self.widget._matches_path(path):
             return
         self.widget._quantize_request_mode = None
+        self.widget._quantize_inflight_signature = None
         self.widget.status_label.setText(f"Preview quantizee impossible: {message}")
         self.widget._refresh_actions()
 
@@ -91,6 +98,8 @@ class BreakQuantizeController:
             round(float(self.widget.bpm_spin.value()), 4),
             int(self.widget.grid_combo.currentData() or DEFAULT_QUANTIZE_GRID_DIVISION),
             round(float(self.widget.strength_slider.value()) / 100.0, 4),
+            tuple((round(float(ds.start_s), 6), round(float(ds.end_s), 6), ds.label)
+                  for ds in self.widget._analysis_result.slices),
         )
 
     def _on_strength_changed(self, value: int) -> None:
@@ -114,6 +123,9 @@ class BreakQuantizeController:
     def _create_quantized_preview(self) -> None:
         if self.widget._analysis_result is None:
             return
+        if self.widget._quantize_inflight_signature is not None:
+            return
+        self.widget._quantize_inflight_signature = self._current_quantized_preview_signature()
         self.widget._quantize_request_mode = "artifact"
         self.widget._break_service.create_quantized_preview(
             self.widget._analysis_result,
@@ -139,6 +151,9 @@ class BreakQuantizeController:
                 self.widget._quantized_preview_duration_s,
             )
             return
+        if self.widget._quantize_inflight_signature is not None:
+            return
+        self.widget._quantize_inflight_signature = signature
         self.widget._quantize_request_mode = "preview"
         self.widget._break_service.create_quantized_preview(
             self.widget._analysis_result,

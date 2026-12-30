@@ -30,7 +30,10 @@ class BreakLoaderController:
             return False
         if self.widget._current_path == normalized and self.widget._waveform_widget is not None:
             return True
+        self.widget.hits_table.cancel_marker_reconciliation()
         self.widget._analysis_prompt_busy = False
+        self.widget._requested_marker_snapshot = None
+        self.widget._quantize_inflight_signature = None
         self.widget._pending_restored_markers = None
         self.widget._current_path = normalized
         self.widget._working_path = normalized
@@ -64,6 +67,7 @@ class BreakLoaderController:
             waveform.markerMoved.connect(self.widget._on_marker_moved)
         except AttributeError:
             pass
+        self.widget.hits_table.watch_marker_model(waveform)
         loader = getattr(waveform, "loader", None)
         if loader is not None:
             # Deliver the UI callback to the owning QWidget on the GUI thread.

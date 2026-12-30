@@ -61,6 +61,7 @@ class BreakWidget(QWidget):
         self._selected_hit_index: int | None = None
         self._quantized_slices = ()
         self._quantize_request_mode: str | None = None
+        self._quantize_inflight_signature = None
         self._quantized_preview_signature: tuple[object, ...] | None = None
         self._quantized_preview_path = ""
         self._quantized_preview_duration_s = 0.0
@@ -89,6 +90,9 @@ class BreakWidget(QWidget):
         svc.analysisStarted.connect(self._on_analysis_started)
         svc.analysisFinished.connect(self._on_analysis_finished)
         svc.analysisFailed.connect(self._on_analysis_failed)
+        reanalysis_failed = getattr(svc, "reanalysisFailed", None)
+        if reanalysis_failed is not None:
+            reanalysis_failed.connect(self._on_analysis_failed)
         svc.quantizeStarted.connect(self._on_quantize_started)
         svc.quantizeFinished.connect(self._on_quantize_finished)
         svc.quantizeFailed.connect(self._on_quantize_failed)
@@ -144,6 +148,7 @@ class BreakWidget(QWidget):
 
     def _on_marker_added(self, position_s: float) -> None:
         self.hits_table._on_marker_added(position_s)
+        self._refresh_actions()
 
     def _on_marker_moved(self, from_s: float, to_s: float) -> None:
         self.hits_table._on_marker_moved(from_s, to_s)
@@ -226,6 +231,7 @@ class BreakWidget(QWidget):
 
     def cleanup(self) -> None:
         """Arrete les lectures en cours avant fermeture du widget."""
+        self.hits_table.cancel_marker_reconciliation()
         try:
             self._stop_tempo_preview()
         except Exception:
