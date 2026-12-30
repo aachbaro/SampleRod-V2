@@ -34,7 +34,13 @@ class ComposerModule(QWidget):
 
         self._add_btn = IconButton("plus", tooltip="Nouvelle composition", size="s")
         self._add_btn.clicked.connect(self.new_composition)
-        self._tabs.setCornerWidget(self._add_btn, Qt.Corner.TopRightCorner)
+        self._tabs.tabBar().setUsesScrollButtons(True)
+        self._tabs.tabBar().setElideMode(Qt.TextElideMode.ElideRight)
+        if not self._add_btn._integrated_da():
+            self._tabs.setCornerWidget(self._add_btn, Qt.Corner.TopRightCorner)
+        else:
+            self._add_btn.setParent(self)
+            self._add_btn.hide()
 
         tab_bar = self._tabs.tabBar()
         tab_bar.setAcceptDrops(True)

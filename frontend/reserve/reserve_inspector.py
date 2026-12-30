@@ -368,6 +368,7 @@ class ReserveInspector(QWidget):
             f"QLabel#ReserveInspectorPath, QLabel#ReserveInspectorMeta, QLabel#ReserveInspectorProvenance {{ color:{p.TEXT_MUTED}; }}"
             f"QLabel#ReserveInspectorPath {{ font-size:11px; }}"
             f"QLabel#ReserveInspectorMeta {{ font-size:11px; }}"
+            f"QSlider {{ background:transparent; border:none; }}"
             f"QSlider::groove:horizontal {{ height:3px; background:{p.BORDER}; border-radius:1px; }}"
             f"QSlider::sub-page:horizontal {{ background:{p.ACCENT}; border-radius:1px; }}"
             f"QSlider::handle:horizontal {{ background:{p.TEXT_MUTED}; width:10px; margin:-4px 0; border-radius:5px; }}"

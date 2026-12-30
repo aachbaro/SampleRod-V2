@@ -108,7 +108,12 @@ class IconButton(QToolButton):
         painter.setPen(QPen(QColor(border), 1.0) if border else Qt.PenStyle.NoPen)
         painter.setBrush(QColor(fill))
         inset = .5 if border else 0
-        painter.drawEllipse(QRectF(inset, inset, self.width()-2*inset, self.height()-2*inset))
+        if self._variant != "tab-close":
+            painter.drawEllipse(QRectF(inset, inset, self.width()-2*inset, self.height()-2*inset))
+        elif self.underMouse():
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(theme.manager.p.BG_HOVER))
+            painter.drawRoundedRect(QRectF(1, 1, self.width()-2, self.height()-2), 5, 5)
         icon_size = self.iconSize()
         dest = QRect((self.width()-icon_size.width())//2, (self.height()-icon_size.height())//2,
                      icon_size.width(), icon_size.height())

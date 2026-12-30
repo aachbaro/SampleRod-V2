@@ -53,7 +53,13 @@ class BreakModule(QWidget):
 
         self._add_btn = IconButton("plus", tooltip="Ouvrir un break", size="s")
         self._add_btn.clicked.connect(self._open_file_dialog)
-        self._tabs.setCornerWidget(self._add_btn, Qt.Corner.TopRightCorner)
+        self._tabs.tabBar().setUsesScrollButtons(True)
+        self._tabs.tabBar().setElideMode(Qt.TextElideMode.ElideRight)
+        if not self._add_btn._integrated_da():
+            self._tabs.setCornerWidget(self._add_btn, Qt.Corner.TopRightCorner)
+        else:
+            self._add_btn.setParent(self)
+            self._add_btn.hide()
 
         layout.addWidget(self._tabs)
 

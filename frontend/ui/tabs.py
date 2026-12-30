@@ -38,6 +38,9 @@ def add_tab_close_button(
     # setTabButton reparents in C++, which alone can leave the Python subclass
     # without a retained wrapper and crash when Qt lays out the next tab.
     button = IconButton("x", tooltip=tooltip, size="s", parent=tab_widget.tabBar())
+    if button._integrated_da():
+        button.set_variant("tab-close")
+        button.setFixedSize(20, 20)
     button.clicked.connect(lambda _=False: on_close())
     tab_widget.tabBar().setTabButton(index, QTabBar.ButtonPosition.RightSide, button)
     return button

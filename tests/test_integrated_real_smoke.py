@@ -42,7 +42,7 @@ def child():
     assert root == Path.cwd() and root.name.startswith("samplerod-real-smoke-")
     assert not list(root.iterdir()), "Smoke directory must be newly created"
     from unittest.mock import patch
-    from PySide6.QtCore import QSettings, QObject, Signal, QThread
+    from PySide6.QtCore import QSettings, QObject, Signal, QThread, Qt
     from PySide6.QtWidgets import QApplication
     from PySide6.QtTest import QTest
     import wave
@@ -170,10 +170,24 @@ def child():
             ws = win._mosaic_workspace
             print("Mosaic ready", flush=True)
             assert set(keys(ws.mosaic.tree)) == {"waveform"}
+            assert win.tab_widget.tabBar().isHidden()
+            assert not win.tab_widget.isTabVisible(win.tab_widget.indexOf(win._screenshots_host))
+            assert ws.global_controls.indexOf(win.modular_button) >= 0
+            assert ws.global_controls.indexOf(win.theme_button) >= 0
+            assert ws.global_controls.indexOf(ws.settings_button) >= 0
+            assert win.notif_button.isHidden() or not win.notif_button.isVisible()
+            assert ws.reserve_pane.mode_tabs.currentWidget() is ws.reserve_pane.history_widget
+            ws.reserve_pane._rebuild_filters_menu()
+            assert any("gamme sur les sons" in action.text() for action in ws.reserve_pane.filters_menu.actions())
             assert len(ctx.sample_store.get_cached()) == 2
             ws.reserve_pane.directory_widget.sendToComposerRequested.emit([a,b])
             wave_mod = ws.modules["waveform"]
             assert wave_mod._tabs.count() == 2
+            assert wave_mod._tabs.cornerWidget(Qt.Corner.TopRightCorner) is None
+            assert wave_mod._add_btn.parentWidget() is ws.mosaic.tiles["waveform"].contents
+            from PySide6.QtWidgets import QTabBar
+            close = wave_mod._tabs.tabBar().tabButton(0, QTabBar.ButtonPosition.RightSide)
+            assert close._variant == "tab-close" and close.width() == 20
             editor = wave_mod._tabs.currentWidget()
             until(lambda: editor._waveform_ready(), "Waveform not loaded")
             native_wave = editor._waveform_widget
@@ -217,10 +231,26 @@ def child():
                 assert all(n > 0 for n in sizes), sizes
                 assert win.width() <= width, (width, win.width())
                 assert ws.mosaic_scroll.viewport().width() > 0
+                assert ws.global_controls.geometry().width() >= 128
+                controls = [win.modular_button, win.theme_button, ws.recorder_button, ws.settings_button]
+                assert all(button.isVisible() for button in controls)
+                assert all(not a.geometry().intersects(b.geometry()) for i,a in enumerate(controls) for b in controls[i+1:])
                 print("geometry", width, sizes, flush=True)
             capture = os.environ.get("SAMPLEROD_REAL_SMOKE_CAPTURE")
             if capture:
                 assert win.grab().save(capture), capture
+            from frontend.styles import theme
+            initial_theme = theme.manager.name
+            win.theme_button.click()
+            QTest.qWait(120)
+            assert theme.manager.name != initial_theme
+            assert theme.manager.p.BG in ("#232428", "#ffffff")
+            if capture:
+                dark_capture = str(Path(capture).with_name(Path(capture).stem + "-alternate.png"))
+                assert win.grab().save(dark_capture), dark_capture
+            win.theme_button.click()
+            QTest.qWait(120)
+            assert theme.manager.name == initial_theme
             ws.persist_session()
         finally:
             win.close()

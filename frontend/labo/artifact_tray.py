@@ -66,6 +66,8 @@ from PySide6.QtWidgets import (
 from frontend.custom_widgets import CustomSlider
 
 from frontend.styles import theme
+from frontend.ui import themed_icon
+from frontend.ui.icon_button import IconButton
 
 from .audio_drop import can_accept_audio_drop, has_supported_audio_drop, resolve_audio_drop_paths
 from .artifact_store import ensure_lab_artifact_store
@@ -178,11 +180,13 @@ class ArtifactTrayRow(QWidget):
         self.time_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
         self.menu_button = QToolButton()
+        self.menu_button.setIcon(themed_icon("dots-vertical", 14))
         self.menu_button.setObjectName("ArtifactMenuBtn")
-        self.menu_button.setText("⋮")
+        self.menu_button.setText("")
         self.menu_button.setFixedSize(24, 24)
         self.menu_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.menu_button.setToolTip("Actions")
+        theme.manager.themeChanged.connect(self._refresh_menu_icon)
         self.menu_button.clicked.connect(self._show_actions_menu)
 
         self._drag_excluded_widgets = (self.play_button, self.slider, self.menu_button)
@@ -305,6 +309,9 @@ class ArtifactTrayRow(QWidget):
         self.slider.blockSignals(False)
         duration_ms = self.slider.maximum()
         self.time_label.setText(_fmt_ms(duration_ms) if duration_ms > 0 else "—")
+
+    def _refresh_menu_icon(self, *_):
+        self.menu_button.setIcon(themed_icon("dots-vertical", 14))
 
     def _apply_play_state(self) -> None:
         self.play_button.setText("⏸" if self._playing else "▶")
@@ -783,11 +790,12 @@ class ArtifactTrayWidget(QWidget):
 
     def _apply_styles(self) -> None:
         p = theme.manager.p
+        integrated = IconButton._integrated_da()
         self.setStyleSheet(
             f"""
             QWidget#ArtifactTrayRoot {{
-                background: {p.BG_MEDIUM};
-                border: 1px solid {p.BORDER_LIGHT};
+                background: {"transparent" if integrated else p.BG_MEDIUM};
+                border: {"none" if integrated else f"1px solid {p.BORDER_LIGHT}"};
                 border-radius: 10px;
             }}
             QLabel#ArtifactTrayTitle {{
@@ -881,6 +889,8 @@ class ArtifactTrayWidget(QWidget):
                 background: transparent;
             }}
             QSlider#ArtifactSlider {{
+                background: transparent;
+                border: none;
                 height: 14px;
             }}
             QSlider#ArtifactSlider::groove:horizontal {{

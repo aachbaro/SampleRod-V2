@@ -417,11 +417,12 @@ class StemSeparatorToolWidget(QWidget):
 
     def _apply_styles(self) -> None:
         p = theme.manager.p
+        integrated = IconButton._integrated_da()
         self.setStyleSheet(
             f"""
             QWidget#StemToolRoot {{
-                background: {p.BG_MEDIUM};
-                border: 1px solid {p.BORDER_LIGHT};
+                background: {"transparent" if integrated else p.BG_MEDIUM};
+                border: {"none" if integrated else f"1px solid {p.BORDER_LIGHT}"};
                 border-radius: 10px;
             }}
             QLabel#StemToolTitle {{ color: {p.TEXT}; font-size: 15px; font-weight: 700; }}
@@ -444,8 +445,8 @@ class StemSeparatorToolWidget(QWidget):
                 background: {p.BG_CARD};
                 color: {p.TEXT};
                 border: 1px solid {p.BORDER};
-                border-radius: 8px;
-                padding: 4px 8px;
+                border-radius: 12px;
+                padding: 3px 24px 3px 8px;
             }}
             QComboBox#StemToolCombo:hover {{ border-color: {p.BORDER_LIGHT}; }}
             """

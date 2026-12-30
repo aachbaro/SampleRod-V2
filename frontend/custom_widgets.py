@@ -89,6 +89,37 @@ class QListWidgetDragBugFix(QListWidget):
 class CustomSlider(QSlider):
     """Slider clic-direct (sans molette) utilise pour les reglages audio."""
 
+    def paintEvent(self, event):
+        # Keep the original value, click and drag semantics. Only the integrated
+        # horizontal slider is painted manually so platform grooves cannot leave
+        # an opaque rectangular strip behind the playhead.
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if not (app and app.property("samplerod_integrated_da")) or self.orientation() != Qt.Orientation.Horizontal:
+            return super().paintEvent(event)
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QPainter, QColor
+        from frontend.styles import theme
+        p = theme.manager.p
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        left, right = 5.0, max(5.0, self.width() - 5.0)
+        center = self.height() / 2.0
+        span = max(1, self.maximum() - self.minimum())
+        fraction = (self.sliderPosition() - self.minimum()) / span
+        if self.invertedAppearance() != (self.layoutDirection() == Qt.LayoutDirection.RightToLeft):
+            fraction = 1 - fraction
+        x = left + (right-left) * fraction
+        painter.setBrush(QColor(p.BORDER if self.isEnabled() else p.BORDER_LIGHT))
+        painter.drawRoundedRect(QRectF(left, center-1.5, right-left, 3), 1.5, 1.5)
+        if self.isEnabled() and x > left:
+            painter.setBrush(QColor(p.ACCENT))
+            painter.drawRoundedRect(QRectF(left, center-1.5, x-left, 3), 1.5, 1.5)
+        painter.setBrush(QColor(p.TEXT_MUTED if self.isEnabled() else p.BORDER_LIGHT))
+        painter.drawEllipse(QRectF(x-5, center-5, 10, 10))
+        painter.end()
+
     def mousePressEvent(self, event):
         """Permet de positionner directement le slider là où on clique."""
         if self.orientation() == Qt.Orientation.Horizontal:

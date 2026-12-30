@@ -109,6 +109,9 @@ class Tile(QFrame):
         layout=QVBoxLayout(self.contents);layout.setContentsMargins(6,5,6,5);layout.setSpacing(6)
         top=QHBoxLayout();top.setContentsMargins(0,0,0,0);top.setSpacing(5)
         self.handle=ModuleChip(key,True);self.handle.dragFinished.connect(area.clear_previews);top.addWidget(self.handle);top.addStretch()
+        add_button=getattr(body, "_add_btn", None)
+        if add_button is not None:
+            top.addWidget(add_button);add_button.show()
         close=QPushButton("×");self.close_button=close;close.setObjectName("MosaicTileClose");close.setFixedSize(24,24)
         close.setToolTip("Retirer "+MODULES[key]+" de la mosaïque");close.clicked.connect(lambda:self.closed.emit(key));top.addWidget(close)
         layout.addLayout(top)

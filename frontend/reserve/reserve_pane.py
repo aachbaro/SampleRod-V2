@@ -236,11 +236,14 @@ class ReservePane(QWidget):
 
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
-        compact = self.width() < 720
+        compact = self.width() < 720 or self.property("mosaicCompact")
         self.status_filter.setVisible(not compact)
         self.scale_filter.setVisible(not compact)
         self.results_label.setVisible(not compact)
         self.filters_menu_btn.setVisible(compact)
+        if self.property("mosaicCompact"):
+            self.batch_analyze_btn.hide()
+            self.show_key_toggle.hide()
 
     def _rebuild_filters_menu(self) -> None:
         self.filters_menu.clear()
@@ -262,6 +265,15 @@ class ReservePane(QWidget):
             )
         self.filters_menu.addSeparator()
         self.filters_menu.addAction("Tout effacer").triggered.connect(self._clear_all_filters)
+        if self.property("mosaicCompact"):
+            self.filters_menu.addSeparator()
+            analyze = self.filters_menu.addAction(self.batch_analyze_btn.toolTip())
+            analyze.setEnabled(self.batch_analyze_btn.isEnabled())
+            analyze.triggered.connect(self.batch_analyze_btn.click)
+            show_key = self.filters_menu.addAction("Afficher la gamme sur les sons")
+            show_key.setCheckable(True)
+            show_key.setChecked(self.show_key_toggle.isChecked())
+            show_key.toggled.connect(self.show_key_toggle.setChecked)
 
     def _bind_signals(self) -> None:
         """Connecte les signaux de tous les onglets, filtres et boutons."""

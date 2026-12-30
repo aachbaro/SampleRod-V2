@@ -168,6 +168,8 @@ class IntegratedShellTests(unittest.TestCase):
             QTest.qWait(140)
             self.assertIsInstance(w.atelier_widget, FakeMosaic)
             self.assertFalse(w.tab_widget.isTabVisible(w._settings_tab_index))
+            self.assertFalse(w.tab_widget.isTabVisible(w.tab_widget.indexOf(w._screenshots_host)))
+            self.assertTrue(w.tab_widget.tabBar().isHidden())
             w.atelier_widget.recorderRequested.emit()
             w.record_widget.recall_to_screen.assert_called_once_with(w)
             w.atelier_widget.settingsRequested.emit()

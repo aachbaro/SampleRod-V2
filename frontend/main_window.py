@@ -107,6 +107,7 @@ class MainWindow(QMainWindow):
         if app is None:
             return
         app.setProperty("samplerod_integrated_da", self._startup_mode == "mosaic")
+        theme.manager.refresh_palette()
         if self._startup_mode != "mosaic":
             return
         try:
@@ -184,6 +185,7 @@ class MainWindow(QMainWindow):
         self._settings_tab_title = self.tab_widget.tabText(self._settings_tab_index)
         if self._startup_mode == "mosaic":
             self.tab_widget.setTabVisible(self._settings_tab_index, False)
+            self.tab_widget.setTabVisible(self.tab_widget.indexOf(self._screenshots_host), False)
         self.tab_widget.currentChanged.connect(self._on_main_tab_changed)
         self._atelier_host.loadingFailed.connect(self._on_atelier_load_failed)
 
@@ -217,6 +219,10 @@ class MainWindow(QMainWindow):
         _corner_layout.addWidget(self.notif_button)
 
         self.tab_widget.setCornerWidget(_corner, Qt.Corner.TopRightCorner)
+        self._legacy_corner = _corner
+        if self._startup_mode == "mosaic":
+            self.tab_widget.tabBar().hide()
+            _corner.hide()
 
         # instancie le centre et le manager
         self.notif_center  = NotificationCenter(self)
@@ -256,6 +262,9 @@ class MainWindow(QMainWindow):
             self._mosaic_workspace.settingsRequested.connect(self._show_preferences)
             self._mosaic_workspace.recorderRequested.connect(lambda: self.record_widget.recall_to_screen(self))
             self.atelier_widget = self._mosaic_workspace
+            attach_controls = getattr(self._mosaic_workspace, "attach_global_controls", None)
+            if callable(attach_controls):
+                attach_controls(self.modular_button, self.theme_button)
             if self.tab_widget.currentWidget() is not self._atelier_host:
                 self._mosaic_workspace.suspend()
             return self.atelier_widget
@@ -291,6 +300,8 @@ class MainWindow(QMainWindow):
     def _on_atelier_load_failed(self, _message):
         if self._startup_mode == "mosaic" and not self._mosaic_failed:
             self._mosaic_failed = True
+            self.tab_widget.tabBar().show()
+            self._legacy_corner.show()
             # Never instantiate a second set of real audio tools after a
             # partially failed constructor. The user can retry on next launch.
             remember_mode(self._mode_settings, "classic")
@@ -575,6 +586,7 @@ class MainWindow(QMainWindow):
         app = QApplication.instance()
         if app is not None:
             app.setProperty("samplerod_integrated_da", self._original_da_property)
+            theme.manager.refresh_palette()
             if self._original_app_font is not None: app.setFont(self._original_app_font)
         # TODO: autres nettoyages (sauvegarde, etc.)
 

@@ -112,6 +112,22 @@ class ThemeManager(QObject):
     def is_dark(self) -> bool:
         return self._name == "dark"
 
+    def refresh_palette(self):
+        """Apply the neutral Fragment palette only during the integrated UI."""
+        self._palette = dict(DARK if self.is_dark() else LIGHT)
+        app = QApplication.instance()
+        if app is not None and app.property("samplerod_integrated_da"):
+            self._palette.update(
+                dict(BG="#232428", BG_HOVER="#393b42", BG_DARK="#232428", BG_MEDIUM="#303138",
+                     BG_CARD="#282a31", BORDER="#484b54", BORDER_LIGHT="#43454d",
+                     TEXT="#f2f2f4", TEXT_MUTED="#a6a8b0", ACCENT="#388267", RETRO="#388267")
+                if self.is_dark() else
+                dict(BG="#ffffff", BG_HOVER="#e8e8e8", BG_DARK="#ffffff", BG_MEDIUM="#f2f2f2",
+                     BG_CARD="#ffffff", BORDER="#bcbcbc", BORDER_LIGHT="#dedede", TEXT="#151515",
+                     TEXT_MUTED="#656565", ACCENT="#388267", RETRO="#388267")
+            )
+        self.p._update(self._palette)
+
     def toggle(self):
         """Bascule entre dark et light."""
         self.set_theme("light" if self._name == "dark" else "dark")
@@ -125,8 +141,7 @@ class ThemeManager(QObject):
         if name == self._name:
             return
         self._name    = name
-        self._palette = DARK if name == "dark" else LIGHT
-        self.p._update(self._palette)
+        self.refresh_palette()
         QSettings("SampleRod", "Main").setValue("ui/theme", name)
         # Bloquer les repaints intermediaires : tout s'applique en un seul frame
         app = QApplication.instance()
@@ -146,7 +161,10 @@ class ThemeManager(QObject):
         """Applique le QSS genere par build_global_qss a QApplication."""
         app = QApplication.instance()
         if app:
-            app.setStyleSheet(build_global_qss(self._palette))
+            css = build_global_qss(self._palette)
+            if app.property("samplerod_integrated_da"):
+                css += integrated_controls_qss(self._palette)
+            app.setStyleSheet(css)
 
 
 # ---------------------------------------------------------------------------
@@ -421,3 +439,33 @@ def build_global_qss(p: dict[str, str]) -> str:
 # ---------------------------------------------------------------------------
 
 manager = ThemeManager()
+
+def integrated_controls_qss(p):
+    """Shared low-noise native controls, including popup arrows and sliders."""
+    from frontend.ui.icons import icon_qss_url
+    arrow = icon_qss_url("chevron-down", 14, p["TEXT"])
+    return f"""
+    QWidget {{ background: transparent; }}
+    QMainWindow, QDialog {{ background: {p['BG']}; }}
+    QPushButton {{ border-radius: 12px; padding: 3px 9px; font-weight: 400; }}
+    QComboBox, QSpinBox, QDoubleSpinBox {{
+        background: {p['BG_CARD']}; border: 1px solid {p['BORDER']};
+        border-radius: 12px; padding: 3px 8px; min-height: 20px;
+        color: {p['TEXT']};
+    }}
+    QComboBox {{ padding-right: 24px; }}
+    QComboBox::drop-down {{ background: transparent; border: none; width: 23px; }}
+    QComboBox::down-arrow {{ image: {arrow}; width: 14px; height: 14px; }}
+    QComboBox QAbstractItemView {{
+        background: {p['BG_CARD']}; color: {p['TEXT']}; outline: none;
+        border: 1px solid {p['BORDER']}; border-radius: 8px;
+        selection-background-color: {p['BG_HOVER']}; selection-color: {p['TEXT']};
+        padding: 4px;
+    }}
+    QSlider {{ background: transparent; border: none; min-height: 15px; }}
+    QSlider::groove:horizontal {{ height: 3px; background: {p['BORDER']}; border-radius: 2px; }}
+    QSlider::sub-page:horizontal {{ background: {p['ACCENT']}; border-radius: 2px; }}
+    QSlider::handle:horizontal {{ width: 10px; height: 10px; background: {p['TEXT_MUTED']}; border-radius: 5px; margin: -4px 0; }}
+    QTabWidget::pane, QTabBar::base {{ border: none; background: transparent; }}
+    QScrollArea {{ background: transparent; border: none; }}
+    """

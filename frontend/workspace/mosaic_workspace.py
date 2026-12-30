@@ -236,6 +236,8 @@ class MosaicWorkspace(QWidget):
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(6)
         settings_row = QHBoxLayout()
+        self.global_controls = settings_row
+        settings_row.setSpacing(4)
         settings_row.setContentsMargins(0, 0, 0, 0)
         settings_row.addStretch()
         self.recorder_button = QPushButton()
@@ -270,6 +272,12 @@ class MosaicWorkspace(QWidget):
         self.splitter.setStretchFactor(2, 0)
         self.splitter.setSizes(self._column_sizes)
 
+    def attach_global_controls(self, *buttons):
+        """One short row above Bins; keep the recording and mode controls live."""
+        for index, button in enumerate(buttons, 1):
+            self.global_controls.insertWidget(index, button)
+            button.show()
+
     def _configure_reserve_width(self):
         """Keep the real reserve usable at the narrower integrated width."""
         reserve = self.reserve_pane
@@ -288,7 +296,24 @@ class MosaicWorkspace(QWidget):
         reserve.search_input.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         reserve.search_input.setPlaceholderText("Rechercher...")
         reserve.search_input.setToolTip("Rechercher un nom, un dossier ou un chemin")
-        reserve.subtitle_label.setWordWrap(True)
+        reserve.setProperty("mosaicCompact", True)
+        reserve.status_filter.hide()
+        reserve.scale_filter.hide()
+        reserve.results_label.hide()
+        reserve.filters_menu_btn.show()
+        reserve.batch_analyze_btn.hide()
+        reserve.show_key_toggle.hide()
+        reserve.subtitle_label.hide()
+        reserve.title_label.setText("Réserve")
+        reserve.title_label.setToolTip("Toute la matière sonore, quel que soit son niveau d’analyse.")
+        reserve.layout().setSpacing(6)
+        reserve.mode_tabs.setDocumentMode(True)
+        reserve.mode_tabs.tabBar().setDrawBase(False)
+        reserve.mode_tabs.setTabText(0, "Explorateur")
+        reserve.mode_tabs.setTabText(1, "Historique")
+        reserve.mode_tabs.setTabText(2, "Index")
+        reserve.mode_tabs.tabBar().moveTab(1, 0)
+        reserve.mode_tabs.setCurrentWidget(reserve.history_widget)
         tabs = reserve.mode_tabs.tabBar()
         tabs.setUsesScrollButtons(True)
         tabs.setElideMode(Qt.TextElideMode.ElideNone)
@@ -308,16 +333,16 @@ class MosaicWorkspace(QWidget):
             QLabel#ReserveSubtitle {{ color: {p.TEXT_MUTED}; font-size: 11px; }}
             QLineEdit#ReserveSearchInput {{ background: {card}; border: 1px solid {stroke};
                 border-radius: 12px; padding: 3px 8px; min-height: 20px; }}
-            QTabWidget#ReserveTabs::pane {{ background: {card}; padding-top: 5px; }}
+            QTabWidget#ReserveTabs::pane {{ background: transparent; padding-top: 4px; }}
             QTabWidget#ReserveTabs QTabBar::tab {{ padding: 4px 7px; margin-right: 3px;
-                font-size: 11px; border-radius: 11px; border-color: {stroke}; }}
+                font-size: 11px; border-radius: 11px; border: none; background: {p.BG_MEDIUM}; }}
             QTabWidget#ReserveTabs QTabBar::tab:selected {{ border: 0; background: {text}; color: {card}; }}
         """)
         inspector = getattr(reserve, "inspector", None)
         if inspector is not None:
             inspector._apply_styles()
             inspector.setStyleSheet(inspector.styleSheet() + f"""
-                QWidget#ReserveInspector {{ background: {card}; border: 1px solid {p.BORDER}; border-radius: 10px; }}
+                QWidget#ReserveInspector {{ background: {card}; border: none; border-top: 1px solid {p.BORDER_LIGHT}; border-radius: 0; }}
             """)
 
     def _bind_signals(self):
@@ -642,9 +667,9 @@ class MosaicWorkspace(QWidget):
             QWidget {{ font-family: "{font_family}"; }}
             QWidget#MosaicWorkspace {{ background: {background}; }}
             QFrame#MosaicReserve, QFrame#MosaicCenter, QFrame#MosaicBins {{
-                background: {card}; border: 1px solid {stroke}; border-radius: 12px;
+                background: {card}; border: 1px solid {stroke}; border-radius: 15px;
             }}
-            QFrame#MosaicTile {{ background: {card}; border: 1px solid {stroke}; border-radius: 10px; }}
+            QFrame#MosaicTile {{ background: {card}; border: 1px solid {p.BORDER_LIGHT}; border-radius: 13px; }}
             QWidget#MosaicTileContents, QWidget#MosaicRight, QWidget#MosaicPaletteBody,
             QWidget#IntegratedMosaic {{ background: transparent; }}
             QScrollArea#MosaicPaletteScroll > QWidget {{ background: {card}; }}
@@ -661,7 +686,7 @@ class MosaicWorkspace(QWidget):
             QPushButton#MosaicTileClose, QPushButton#MosaicSettings, QPushButton#MosaicRecorder {{
                 color: {text}; background: {card}; border: 1px solid {stroke}; padding: 0;
             }}
-            QPushButton#MosaicTileClose {{ border-radius: 12px; }}
+            QPushButton#MosaicTileClose {{ background: transparent; border: none; font-size: 15px; border-radius: 10px; }}
             QPushButton#MosaicSettings, QPushButton#MosaicRecorder {{ border-radius: 16px; }}
             QPushButton#MosaicTileClose:hover, QPushButton#MosaicSettings:hover, QPushButton#MosaicRecorder:hover {{ background: {p.BG_HOVER}; }}
             QFrame#MosaicDropPreview {{ border: 2px solid {p.ACCENT}; border-radius: 9px; background: {p.BG_HOVER}; }}
@@ -673,12 +698,12 @@ class MosaicWorkspace(QWidget):
             QSplitter#MosaicColumns::handle, QSplitter#MosaicInternalSplit::handle {{ background: transparent; }}
             QSplitter#MosaicColumns::handle:hover, QSplitter#MosaicInternalSplit::handle:hover {{ background: {p.BORDER_LIGHT}; border-radius: 3px; }}
             QTabWidget#WaveformTabs QTabBar::tab, QTabWidget#BreakTabs QTabBar::tab,
-            QTabWidget#ComposerTabs QTabBar::tab {{
-                border: 1px solid {p.BORDER}; border-radius: 11px; padding: 3px 7px; margin-right: 3px;
-                background: transparent; color: {p.TEXT_MUTED};
+            QTabWidget#ComposerTabs QTabBar::tab, QTabWidget#StemTabs QTabBar::tab {{
+                border: none; border-radius: 11px; padding: 3px 7px; margin-right: 3px;
+                background: {p.BG_MEDIUM}; color: {p.TEXT_MUTED};
             }}
             QTabWidget#WaveformTabs QTabBar::tab:selected, QTabWidget#BreakTabs QTabBar::tab:selected,
-            QTabWidget#ComposerTabs QTabBar::tab:selected {{
+            QTabWidget#ComposerTabs QTabBar::tab:selected, QTabWidget#StemTabs QTabBar::tab:selected {{
                 background: {p.BG_HOVER}; color: {text};
             }}
         """)
