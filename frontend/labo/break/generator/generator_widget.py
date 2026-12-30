@@ -107,6 +107,9 @@ class BreakGeneratorPanel(QWidget):
 
         self._motifs: list[dict] = []
         self._motif_editor_steps: list[str | None] = [None] * 8
+        self._editing_motif: dict | None = None
+        self._motif_creation_draft: tuple | None = None
+        self._motifs_saved_raw: str = ""
 
         self.ui = BreakGeneratorUIBuilder(self)
         self.pattern = BreakGeneratorPatternController(self)
@@ -216,6 +219,8 @@ class BreakGeneratorPanel(QWidget):
         self.target_bpm_spin.valueChanged.connect(self._schedule_live_bpm_refresh)
 
         self.motif_add_button.clicked.connect(self._add_motif)
+        self.motif_cancel_button.clicked.connect(self._cancel_motif_edit)
+        self.motifs_table.cellDoubleClicked.connect(self._start_motif_edit)
         self.motif_length_spin.valueChanged.connect(self._refresh_motif_step_buttons)
         for _i, _btn in enumerate(self.motif_step_buttons):
             _btn.clicked.connect(lambda _=False, idx=_i: self._on_motif_step_clicked(idx))
@@ -426,12 +431,72 @@ class BreakGeneratorPanel(QWidget):
         self._motif_editor_steps[idx] = _MOTIF_STEP_ORDER[(ci + 1) % len(_MOTIF_STEP_ORDER)]
         self._refresh_motif_step_buttons()
 
+    def _motif_editor_snapshot(self) -> tuple:
+        return (list(self._motif_editor_steps), self.motif_name_input.text(),
+                self.motif_length_spin.value(), self.motif_role_combo.currentIndex(),
+                self.motif_base_prob_spin.value())
+
+    def _restore_motif_editor(self, snapshot: tuple) -> None:
+        steps, name, length, role_index, probability = snapshot
+        self._motif_editor_steps = list(steps)
+        self.motif_length_spin.setValue(length)
+        self.motif_name_input.setText(name)
+        self.motif_role_combo.setCurrentIndex(role_index)
+        self.motif_base_prob_spin.setValue(probability)
+        self._refresh_motif_step_buttons()
+
+    def _start_motif_edit(self, row: int, column: int) -> None:
+        if column >= 4 or not 0 <= row < len(self._motifs):
+            return
+        motif = self._motifs[row]
+        if self._editing_motif is motif:
+            self.motif_name_input.setFocus()
+            return
+        if self._editing_motif is not None:
+            self.statusChanged.emit("Enregistrez ou annulez le motif en cours avant d'en ouvrir un autre.")
+            return
+        steps = motif.get("steps") or []
+        role_index = self.motif_role_combo.findData(motif.get("role", "groove"))
+        if not (isinstance(steps, list) and 4 <= len(steps) <= 8 and role_index >= 0):
+            self.statusChanged.emit("Ce motif utilise un format non pris en charge par cet éditeur.")
+            return
+        try:
+            probability = int(round(float(motif.get("base_prob") or 0.) * 100))
+        except (ValueError, TypeError, OverflowError):
+            self.statusChanged.emit("Probabilité de motif invalide.")
+            return
+        self._motif_creation_draft = self._motif_editor_snapshot()
+        self._editing_motif = motif
+        self._restore_motif_editor((steps + [None] * (8 - len(steps)), str(motif.get("name") or ""),
+                                    len(steps), role_index, probability))
+        self.motif_editor_title.setText("Modifier un motif")
+        self.motif_add_button.setText("Enregistrer")
+        self.motif_cancel_button.show()
+        self._refresh_motif_table()
+        self.motif_name_input.setFocus()
+        self.motif_name_input.selectAll()
+        self.statusChanged.emit("Modifiez le motif, puis enregistrez ou annulez vos changements.")
+
+    def _cancel_motif_edit(self) -> None:
+        if self._editing_motif is None:
+            return
+        self._editing_motif = None
+        draft, self._motif_creation_draft = self._motif_creation_draft, None
+        if draft is not None:
+            self._restore_motif_editor(draft)
+        self.motif_editor_title.setText("Créer un motif")
+        self.motif_add_button.setText("+ Ajouter")
+        self.motif_cancel_button.hide()
+        self._refresh_motif_table()
+
     def _add_motif(self) -> None:
         length = int(self.motif_length_spin.value())
         steps = self._motif_editor_steps[:length]
         if not any(s is not None for s in steps):
+            self.statusChanged.emit("Choisissez au moins un step pour le motif.")
             return
-        name = self.motif_name_input.text().strip() or f"Motif {len(self._motifs) + 1}"
+        editing = self._editing_motif
+        name = self.motif_name_input.text().strip() or (str(editing.get("name") or "Motif") if editing is not None else f"Motif {len(self._motifs) + 1}")
         role = str(self.motif_role_combo.currentData() or "groove")
         base_prob = int(self.motif_base_prob_spin.value()) / 100.0
         counts: dict[str, int] = {}
@@ -445,25 +510,45 @@ class BreakGeneratorPanel(QWidget):
             dominant = "mixed"
         else:
             dominant = ranked[0][0]
-        self._motifs.append({
-            "name": name,
-            "steps": list(steps),
-            "role": role,
-            "base_prob": base_prob,
-            "dominant_type": dominant,
-        })
-        self._motif_editor_steps = [None] * 8
-        self.motif_name_input.clear()
-        self._refresh_motif_step_buttons()
-        self._refresh_motif_table()
-        self._persist_motifs()
+
+        updated = {**(editing or {}), "name": name, "steps": list(steps),
+                   "role": role, "base_prob": base_prob, "dominant_type": dominant}
+        motifs = list(self._motifs)
+        if editing is not None:
+            # Object identity distinguishes two equal saved motifs and survives
+            # deletion of an earlier row. Keep metadata not edited by this form.
+            row = next((i for i, motif in enumerate(motifs) if motif is editing), None)
+            if row is None:
+                self.statusChanged.emit("Ce motif a changé ailleurs. Annulez puis ouvrez sa version actualisée.")
+                return
+            if int(round(float(editing.get("base_prob") or 0.) * 100)) == self.motif_base_prob_spin.value():
+                updated["base_prob"] = editing.get("base_prob", base_prob)
+            if steps == editing.get("steps"):
+                updated["dominant_type"] = editing.get("dominant_type", dominant)
+            motifs[row] = updated
+        else:
+            motifs.append(updated)
+        if not self._persist_motifs(motifs):
+            return
+        if editing is not None:
+            self._cancel_motif_edit()
+            self.statusChanged.emit(f"Motif « {name} » modifié.")
+        else:
+            self._motif_editor_steps = [None] * 8
+            self.motif_name_input.clear()
+            self._refresh_motif_step_buttons()
+            self._refresh_motif_table()
         self._mark_pattern_dirty()
 
     def _delete_motif(self, row: int) -> None:
         if 0 <= row < len(self._motifs):
-            self._motifs.pop(row)
+            motifs = list(self._motifs)
+            removed = motifs.pop(row)
+            if not self._persist_motifs(motifs):
+                return
+            if removed is self._editing_motif:
+                self._cancel_motif_edit()
             self._refresh_motif_table()
-            self._persist_motifs()
             self._mark_pattern_dirty()
 
     def _refresh_motif_step_buttons(self, *_args) -> None:
@@ -504,6 +589,9 @@ class BreakGeneratorPanel(QWidget):
             ]):
                 item = QTableWidgetItem(val)
                 item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                item.setToolTip("Double-cliquez pour modifier ce motif.")
+                if m is self._editing_motif:
+                    item.setBackground(QColor(theme.manager.p.BG_MEDIUM))
                 tbl.setItem(row, col, item)
             del_btn = QPushButton("✕")
             del_btn.setObjectName("BreakGeneratorAction")
@@ -515,18 +603,46 @@ class BreakGeneratorPanel(QWidget):
         return list(self._motifs)
 
     def _load_saved_motifs(self) -> None:
+        self._settings.sync()
         raw = self._settings.value("break_generator_user_motifs_v1", "")
+        self._motifs_saved_raw = raw
+        self._motifs = []
         if not raw or not isinstance(raw, str):
             return
         try:
             data = json.loads(raw)
             if isinstance(data, list):
                 self._motifs = [m for m in data if isinstance(m, dict)]
-        except Exception:
+        except (TypeError, ValueError):
             pass
 
-    def _persist_motifs(self) -> None:
+    def _persist_motifs(self, motifs: list[dict]) -> bool:
+        key = "break_generator_user_motifs_v1"
         try:
-            self._settings.setValue("break_generator_user_motifs_v1", json.dumps(self._motifs))
+            self._settings.sync()
+            # Multiple open generator panels can share this store. Do not let
+            # a panel with an old snapshot overwrite motifs saved by another.
+            if self._settings.value(key, "") != self._motifs_saved_raw:
+                editing = self._editing_motif
+                self._load_saved_motifs()
+                # Preserve the unsaved editor, but only reattach to an unchanged,
+                # uniquely identifiable record. A changed/deleted motif cannot
+                # be overwritten until the user explicitly reopens it.
+                if editing is not None:
+                    matches = [motif for motif in self._motifs if motif == editing]
+                    if len(matches) == 1:
+                        self._editing_motif = matches[0]
+                self._refresh_motif_table()
+                self.statusChanged.emit("La liste des motifs a changé ailleurs. Réessayez depuis la liste actualisée.")
+                return False
+            raw = json.dumps(motifs)
+            self._settings.setValue(key, raw)
+            self._settings.sync()
+            if self._settings.status() != QSettings.Status.NoError:
+                raise OSError("QSettings")
+            self._motifs_saved_raw = raw
+            self._motifs = motifs
+            return True
         except Exception:
-            pass
+            self.statusChanged.emit("Impossible d'enregistrer les motifs. Les changements ne sont pas validés.")
+            return False

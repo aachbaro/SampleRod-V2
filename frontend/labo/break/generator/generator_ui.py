@@ -699,6 +699,7 @@ class BreakGeneratorUIBuilder:
 
         editor_title = QLabel("Créer un motif")
         editor_title.setObjectName("BreakSectionTitle")
+        w.motif_editor_title = editor_title
         editor_l.addWidget(editor_title)
 
         hint_lbl = QLabel("Actif en mode Hybrid — combinez avec le knob Motifs.")
@@ -766,6 +767,11 @@ class BreakGeneratorUIBuilder:
         w.motif_add_button = QPushButton("+ Ajouter")
         w.motif_add_button.setObjectName("BreakGeneratorAction")
         props_row.addWidget(w.motif_add_button)
+        w.motif_cancel_button = QPushButton("Annuler")
+        w.motif_cancel_button.setObjectName("BreakGeneratorAction")
+        w.motif_cancel_button.setToolTip("Annuler les modifications sans changer le motif enregistré.")
+        props_row.addWidget(w.motif_cancel_button)
+        w.motif_cancel_button.hide()
         if self.integrated:
             editor_l.addWidget(props_host)
         else:
@@ -783,6 +789,9 @@ class BreakGeneratorUIBuilder:
         table_title = QLabel("Motifs sauvegardés")
         table_title.setObjectName("BreakSectionTitle")
         table_l.addWidget(table_title)
+        edit_hint = QLabel("Double-cliquez sur un motif pour le modifier.")
+        edit_hint.setObjectName("BreakSectionHint")
+        table_l.addWidget(edit_hint)
 
         w.motifs_table = QTableWidget(0, 5)
         w.motifs_table.setObjectName("BreakGeneratorTable")
