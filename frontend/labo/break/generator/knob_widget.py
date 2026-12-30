@@ -46,7 +46,9 @@ class KnobWidget(QWidget):
         self._drag_y: float | None = None
         self._drag_val: int = 0
 
-        size = self._KNOB_D + 10
+        app = QApplication.instance()
+        self._integrated = bool(app and app.property("samplerod_integrated_da"))
+        size = 38 if self._integrated else self._KNOB_D + 10
         self.setFixedSize(size, size)
         self.setCursor(Qt.CursorShape.SizeVerCursor)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
@@ -102,6 +104,16 @@ class KnobWidget(QWidget):
             self.setValue(self._default)
         event.accept()
 
+    def keyPressEvent(self, event) -> None:
+        if self._integrated:
+            changes = {Qt.Key.Key_Up: 1, Qt.Key.Key_Right: 1, Qt.Key.Key_Down: -1, Qt.Key.Key_Left: -1,
+                       Qt.Key.Key_PageUp: 10, Qt.Key.Key_PageDown: -10}
+            if event.key() in changes:
+                self.setValue(self.value() + changes[event.key()]); event.accept(); return
+            if event.key() in (Qt.Key.Key_Home, Qt.Key.Key_End):
+                self.setValue(self._min if event.key() == Qt.Key.Key_Home else self._max); event.accept(); return
+        super().keyPressEvent(event)
+
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -115,6 +127,20 @@ class KnobWidget(QWidget):
         rect = QRectF(cx - r, cy - r, d, d)
 
         p = theme.manager.p
+        if self._integrated:
+            # Exact visual-laboratory geometry: 38px control, thin 270-degree
+            # track, no marker dot; the value lives in its center.
+            track_color = "#555861" if theme.manager.is_dark() else "#dadada"
+            fill_color = "#71b69c" if theme.manager.is_dark() else "#388267"
+            painter.setPen(QPen(QColor(track_color), 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawArc(rect,225*16,-270*16)
+            ratio = (self._val-self._min)/max(1,self._max-self._min)
+            painter.setPen(QPen(QColor(fill_color), 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawArc(rect,225*16,-round(270*16*ratio))
+            painter.setPen(QColor(p.TEXT)); font = self.font(); font.setPixelSize(11); font.setBold(False); painter.setFont(font)
+            painter.drawText(QRectF(0,0,w,h),Qt.AlignmentFlag.AlignCenter,str(self._val))
+            painter.end()
+            return
         app = QApplication.instance()
         color = p.ACCENT if app and app.property("samplerod_integrated_da") else p.INFO
 

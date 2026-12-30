@@ -116,6 +116,33 @@ def child():
             assert [page.isVisible() for page in pages]==([False,False,False,True,False] if columns==1 else [True]*5)
             assert all(groups.widget(i) is page and page.parentWidget() is parents[i] for i,page in enumerate(pages))
             assert panel.sequence_max_len_spin.value()==7
+        # Exact lab knob geometry and keyboard/drag/reset controls remain native.
+        host.resize(640,680); groups.setCurrentIndex(0); QTest.qWait(50)
+        knob=panel.energy_slider; assert knob.width()==38 and knob.height()==38
+        old=knob.value(); knob.setFocus(); QTest.keyClick(knob,Qt.Key.Key_Up)
+        assert knob.value()==min(old+1,100)
+        QTest.mouseDClick(knob,Qt.MouseButton.LeftButton,pos=QPoint(19,19)); assert knob.value()==55
+        assert knob.parentWidget().width()==64
+        assert not any(label.isVisible() for label in knob.parentWidget().findChildren(QLabel) if label.objectName()=="KnobValue")
+        # Short actual BreakWidget viewport: only the settings/motifs content
+        # scrolls, while the pattern and transport keep the same coordinates.
+        host.resize(640,420); groups.setCurrentIndex(4); QTest.qWait(100)
+        inner=panel.settings_scroll
+        fixed_pattern=panel.pattern_table.mapTo(host,QPoint(0,0))
+        fixed_transport=panel.generate_button.mapTo(host,QPoint(0,0))
+        sb=inner.verticalScrollBar(); assert sb.maximum()>0,(inner.height(),inner.widget().height())
+        assert scroll.verticalScrollBar().maximum()==0
+        before=panel.motif_add_button.mapTo(host,QPoint(0,0)).y()
+        sb.setValue(sb.maximum()); QTest.qWait(50)
+        assert panel.pattern_table.mapTo(host,QPoint(0,0))==fixed_pattern
+        assert panel.generate_button.mapTo(host,QPoint(0,0))==fixed_transport
+        assert panel.motif_add_button.mapTo(host,QPoint(0,0)).y()<before
+        capture=os.environ.get("SAMPLEROD_INPUT_CAPTURE")
+        if capture: host.grab().save(f"{capture}-{os.environ['QT_SCALE_FACTOR']}-sticky.png")
+        # An extremely short tile retains a reachable fallback viewport.
+        host.resize(360,250); QTest.qWait(80)
+        assert inner.viewport().height()>0 and inner.verticalScrollBar().maximum()>0
+        sb.setValue(0)
         panel.tail_mode_combo.setCurrentIndex(max(range(panel.tail_mode_combo.count()),key=lambda i:len(panel.tail_mode_combo.itemText(i))))
         panel.sequence_max_len_spin.setValue(8); panel.bars_spin.setValue(4); panel.target_bpm_spin.setValue(300)
         panel.tab_widget.setCurrentIndex(3)

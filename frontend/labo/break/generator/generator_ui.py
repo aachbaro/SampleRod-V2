@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QSpinBox,
+    QScrollArea,
     QStyle,
     QStyleOptionComboBox,
     QStyleOptionSpinBox,
@@ -619,9 +620,26 @@ class BreakGeneratorUIBuilder:
             self.widget.pattern_title.hide()
             self.widget.pattern_title.setParent(self.widget.pattern_frame)
             layout.addWidget(self.widget.pattern_frame)
-            layout.addWidget(self.widget.controls_frame)
-            layout.addWidget(self.widget.tab_widget)
-            layout.addStretch(1)
+            # The generated pattern/transport is a sibling, not a child of
+            # this viewport. Scrolling settings never moves the sequencer.
+            settings_body = QWidget()
+            settings_body.setObjectName("BreakGeneratorSettingsBody")
+            settings_layout = QVBoxLayout(settings_body)
+            settings_layout.setContentsMargins(0,0,0,0); settings_layout.setSpacing(6)
+            settings_layout.addWidget(self.widget.controls_frame)
+            settings_layout.addWidget(self.widget.tab_widget)
+            settings_layout.addStretch(1)
+            self.widget.settings_scroll = QScrollArea()
+            self.widget.settings_scroll.setObjectName("BreakGeneratorSettingsScroll")
+            self.widget.settings_scroll.setFrameShape(QFrame.Shape.NoFrame)
+            self.widget.settings_scroll.setWidgetResizable(True)
+            self.widget.settings_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.widget.settings_scroll.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+            # A very short tile can still use its outer scroll to reach this
+            # minimum usable viewport instead of clipping the transport.
+            self.widget.settings_scroll.setMinimumHeight(72)
+            self.widget.settings_scroll.setWidget(settings_body)
+            layout.addWidget(self.widget.settings_scroll,1)
         else:
             pattern_layout.addWidget(self.widget.pattern_title)
             pattern_layout.addWidget(self.widget.pattern_summary)
@@ -822,8 +840,10 @@ class BreakGeneratorUIBuilder:
         cell = QWidget()
         cell.setObjectName("KnobCell")
         vbox = QVBoxLayout(cell)
-        vbox.setContentsMargins(2, 0, 2, 0)
+        vbox.setContentsMargins(0 if self.integrated else 2, 0, 0 if self.integrated else 2, 0)
         vbox.setSpacing(0)
+        if self.integrated:
+            cell.setFixedWidth(64)
 
         name_lbl = QLabel(label)
         name_lbl.setObjectName("KnobLabel")
@@ -836,13 +856,17 @@ class BreakGeneratorUIBuilder:
 
         vbox.addWidget(name_lbl)
         vbox.addWidget(knob, 0, Qt.AlignmentFlag.AlignCenter)
-        vbox.addWidget(val_lbl)
+        if self.integrated:
+            val_lbl.hide()
+            val_lbl.setParent(cell)
+        else:
+            vbox.addWidget(val_lbl)
         return cell
 
     def _build_knob_row(self, items: list[tuple[str, KnobWidget]]) -> QWidget:
         row = QWidget()
         row.setObjectName("KnobRow")
-        h = self._row_layout(row, 2)
+        h = self._row_layout(row, 3 if self.integrated else 2)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(2)
         for label, knob in items:
@@ -1215,6 +1239,7 @@ class BreakGeneratorUIBuilder:
         if self.integrated:
             self.widget.setStyleSheet(self.widget.styleSheet() + f"""
                 QWidget#BreakGeneratorRoot {{ background: {p.BG_CARD}; }}
+                QScrollArea#BreakGeneratorSettingsScroll, QWidget#BreakGeneratorSettingsBody {{ background: {p.BG_CARD}; border: 0; }}
                 QFrame#BreakGeneratorFrame, QFrame#BreakGeneratorSection {{ background: transparent; border: none; }}
                 QPushButton#BreakGeneratorAction {{ background: {p.BG_CARD}; border-radius: 12px; padding: 4px 8px; font-weight: 400; }}
                 QPushButton#BreakGeneratorAction[primaryAction="true"] {{ background: transparent; color: {p.TEXT}; border: 0; }}

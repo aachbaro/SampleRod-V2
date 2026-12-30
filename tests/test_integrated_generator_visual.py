@@ -139,6 +139,15 @@ def child():
             if panel._active_preview_path: break
         assert panel._active_preview_request == {"kind":"loop_range", "start_step":2, "end_step":4}, diagnostics
         assert panel._active_preview_path and panel._is_preview_playing()
+        # Motifs scroll independently while a real dummy-output loop is live.
+        original_preview=panel._active_preview_path
+        host.resize(640,420); panel.tab_widget.setCurrentIndex(4); QTest.qWait(70)
+        top=panel.pattern_table.mapTo(host,QPoint(0,0)); transport=panel.generate_button.mapTo(host,QPoint(0,0))
+        scrollbar=panel.settings_scroll.verticalScrollBar(); assert scrollbar.maximum()>0
+        scrollbar.setValue(scrollbar.maximum()); QTest.qWait(50)
+        assert panel.pattern_table.mapTo(host,QPoint(0,0))==top and panel.generate_button.mapTo(host,QPoint(0,0))==transport
+        assert panel._active_preview_path==original_preview and panel._is_preview_playing()
+        scrollbar.setValue(0); host.resize(640,900); panel.tab_widget.setCurrentIndex(0); QTest.qWait(50)
         # Expanding/reducing settings groups while real dummy-output loop is
         # playing must leave the same preview file, timer and audio ownership.
         active_path = panel._active_preview_path
