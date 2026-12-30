@@ -181,7 +181,11 @@ class RealBreakHitMarkingTests(unittest.TestCase):
         QApplication.processEvents()
         widget._on_hit_selected(2)
         self.assertEqual(wave.marker_lines[.3]._break_hit_badge.fill.color().name(), "#f8d96e")
-        QTest.qWait(265)
+        # Slow offscreen rendering can delay delivery of the single-shot timer.
+        for _ in range(60):
+            if wave.marker_lines[.3]._break_hit_badge.fill.color().name() == hit_row.HIT_LABEL_COLOR["snare"]:
+                break
+            QTest.qWait(20)
         self.assertEqual(wave.marker_lines[.3]._break_hit_badge.fill.color().name(),
                          hit_row.HIT_LABEL_COLOR["snare"])
 

@@ -106,6 +106,7 @@ class SourcePromotionMetadataTests(unittest.TestCase):
             durable = os.path.join(folder, "durable")
             added = []
             fake_service = SimpleNamespace(
+                app_context=SimpleNamespace(audio_player=None),
                 add=lambda path, material_metadata=None: (
                     added.append((path, material_metadata)) or SimpleNamespace(path=path)
                 )
