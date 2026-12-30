@@ -24,7 +24,7 @@ class IntegratedGeneratorVisual(unittest.TestCase):
 def child():
     import importlib
     from types import SimpleNamespace
-    from PySide6.QtCore import QSettings, Qt
+    from PySide6.QtCore import QSettings, Qt, QPoint
     import PySide6.QtCore as QtCore
     from PySide6.QtGui import QFont, QFontDatabase
     from PySide6.QtWidgets import QApplication, QScrollArea, QWidget, QVBoxLayout
@@ -110,7 +110,43 @@ def child():
             for i in range(panel.tab_widget.count()):
                 panel.tab_widget.setCurrentIndex(i); QTest.qWait(20)
                 assert panel.tab_widget.currentWidget().isVisible()
+        # Native pattern table remains the interaction model: hit items,
+        # buttons, selection, and playhead are not replaced by a simulation.
+        visual = importlib.import_module("frontend.labo.break.generator.pattern_visual")
+        IntegratedPatternTable, blank_color = visual.IntegratedPatternTable, visual.blank_color
+        table = panel.pattern_table
+        assert isinstance(table, IntegratedPatternTable) and not table.showGrid()
         host.resize(640,900); panel.tab_widget.setCurrentIndex(1); QTest.qWait(100)
+        assert table.horizontalHeader().height() == 19
+        assert table.columnWidth(0) > table.rowHeight(0)
+        blank = table.cellWidget(0,0)
+        image = blank.grab().toImage()
+        assert image.pixelColor(image.width()//2,4).name() == blank_color().name()
+        assert image.pixelColor(0,0).name() != blank_color().name()
+        QTest.mouseClick(blank, Qt.MouseButton.LeftButton)
+        assert panel._pattern_step_anchors[1] == "kick"
+        QTest.mouseClick(table.cellWidget(1,1), Qt.MouseButton.LeftButton)
+        assert 2 in panel._pattern_locked_steps
+        panel.pattern._preview_selection_range(2, 4)
+        assert panel._pattern_loop_range == (2,4)
+        panel.pattern.set_playhead_step(3)
+        assert table.item(2,2).background().color().name() == "#f0c05a"
+        panel.pattern.set_playhead_step(None)
+        assert table.item(2,2).background().color().name() != "#f0c05a"
+        host.resize(360,750); QTest.qWait(70)
+        assert table.horizontalScrollBar().maximum() > 0
+        table.horizontalScrollBar().setValue(table.horizontalScrollBar().maximum())
+        assert table.visualItemRect(table.item(2,table.columnCount()-1)).right() < table.viewport().width() + 1
+        capture = os.environ.get("SAMPLEROD_GENERATOR_CAPTURE")
+        if capture:
+            table.grab().save(str(Path(capture).with_name(Path(capture).stem+"-narrow.png")))
+        table.horizontalScrollBar().setValue(0)
+        # Leave visual captures in the neutral state, as in the visual lab.
+        panel._pattern_step_anchors.clear(); panel._pattern_locked_steps.clear()
+        panel._pattern_loop_range = None; panel._pattern_loop_anchor_step = None
+        panel.pattern._refresh_pattern_visual_state(panel._generated_pattern)
+        panel.pattern._refresh_pattern_interaction_label(step_count=table.columnCount())
+        host.resize(640,900); QTest.qWait(100)
         capture = os.environ.get("SAMPLEROD_GENERATOR_CAPTURE")
         if capture:
             host.grab().save(capture)
@@ -119,6 +155,11 @@ def child():
             theme.manager.set_theme("dark"); host.setStyleSheet("QWidget#GeneratorVisualFixture { background: #232428; }"); QTest.qWait(70)
             assert panel.grab().toImage().pixelColor(2,2).name() == theme.manager.p.BG_CARD
             host.grab().save(str(Path(capture).with_name(Path(capture).stem+"-dark.png")))
+            table.grab().save(str(Path(capture).with_name(Path(capture).stem+"-dark-grid.png")))
+        else:
+            theme.manager.set_theme("dark"); QTest.qWait(70)
+        image = table.cellWidget(0,0).grab().toImage()
+        assert image.pixelColor(image.width()//2,4).name() == blank_color().name()
         # Stale callbacks for a prior analysis of this same path cannot resurrect it.
         old = panel._generated_pattern
         panel.set_analysis_result(analysis)

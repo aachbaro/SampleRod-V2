@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from frontend.styles import theme
+from .pattern_visual import IntegratedPatternTable, PatternCellButton, blank_color
 
 from .generator_constants import (
     GENERATOR_MODE_CLASSIC,
@@ -334,6 +335,8 @@ class BreakGeneratorPatternController:
         table.setHorizontalHeaderLabels([str(i) for i in range(1, step_count + 1)])
         for column in range(step_count):
             table.setColumnWidth(column, PATTERN_CELL_SIZE)
+        if isinstance(table, IntegratedPatternTable):
+            table.fit_columns()
         table.setRowCount(3)
         table.setVerticalHeaderLabels(PATTERN_ROW_LABELS)
         for row in range(3):
@@ -536,7 +539,7 @@ class BreakGeneratorPatternController:
         self.widget._pattern_loop_range = (start_step, end_step)
 
     def _build_anchor_button(self, step_index: int) -> QPushButton:
-        button = QPushButton()
+        button = PatternCellButton() if isinstance(self.widget.pattern_table, IntegratedPatternTable) else QPushButton()
         button.setObjectName("BreakGeneratorAnchorButton")
         button.setCursor(Qt.CursorShape.PointingHandCursor)
         button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -568,7 +571,7 @@ class BreakGeneratorPatternController:
             self._update_anchor_button(button, int(step_index))
 
     def _build_lock_button(self, step_index: int) -> QPushButton:
-        button = QPushButton()
+        button = PatternCellButton() if isinstance(self.widget.pattern_table, IntegratedPatternTable) else QPushButton()
         button.setObjectName("BreakGeneratorLockButton")
         button.setCursor(Qt.CursorShape.PointingHandCursor)
         button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -913,15 +916,16 @@ class BreakGeneratorPatternController:
         for column in range(table.columnCount()):
             step_index = column + 1
             header_item = table.horizontalHeaderItem(column)
-            base_header_bg = QColor("#191d24")
-            base_header_fg = QColor("#9aa4b2")
+            integrated = isinstance(table, IntegratedPatternTable)
+            base_header_bg = QColor(theme.manager.p.BG_CARD if integrated else "#191d24")
+            base_header_fg = QColor(theme.manager.p.TEXT_MUTED if integrated else "#9aa4b2")
             if loop_range is not None and loop_range[0] <= step_index <= loop_range[1]:
                 strength = 0.55 if step_index in {loop_range[0], loop_range[1]} else 0.4
                 base_header_bg = self._blend_color(base_header_bg, QColor("#285266"), strength)
-                base_header_fg = QColor("#d9f3ff")
+                base_header_fg = QColor(theme.manager.p.TEXT if integrated else "#d9f3ff")
             elif loop_range is None and anchor_step == step_index:
                 base_header_bg = self._blend_color(base_header_bg, QColor("#70552a"), 0.45)
-                base_header_fg = QColor("#ffe4ad")
+                base_header_fg = QColor(theme.manager.p.TEXT if integrated else "#ffe4ad")
             if header_item is not None:
                 header_item.setBackground(base_header_bg)
                 header_item.setForeground(base_header_fg)
@@ -935,7 +939,7 @@ class BreakGeneratorPatternController:
                     # Qt interprets eight-digit QColor as ARGB, not CSS RGBA.
                     # Solid darker class colors with white labels are legible
                     # in both themes and preserve the existing hit identity.
-                    background = QColor(color_hex).darker(125) if color_hex else QColor(theme.manager.p.BG_MEDIUM)
+                    background = QColor(color_hex).darker(125) if color_hex else blank_color()
                     foreground = QColor("#ffffff") if color_hex else QColor(theme.manager.p.TEXT_MUTED)
                 else:
                     background = QColor(f"{color_hex}33") if color_hex else QColor("#1a1e25")

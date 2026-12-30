@@ -59,6 +59,7 @@ from .generator_constants import (
 )
 from .knob_widget import KnobWidget
 from .generated_waveform import GeneratedWaveformPreview
+from .pattern_visual import IntegratedPatternTable
 
 _MOTIF_STEP_ORDER: tuple = (None, "kick", "snare", "hat", "ghost", "silence")
 _MOTIF_STEP_SHORT: dict = {None: "·", "kick": "K", "snare": "S", "hat": "H", "ghost": "G", "silence": "–"}
@@ -486,8 +487,8 @@ class BreakGeneratorUIBuilder:
 
         # 3 lignes seulement : velocite / source / FX partent en tooltip de la
         # case Event, ce qui rend la grille carree et beaucoup plus compacte.
-        self.widget.pattern_table = QTableWidget(3, 16)
-        self.widget.pattern_table.setObjectName("BreakGeneratorTable")
+        self.widget.pattern_table = IntegratedPatternTable(3, 16) if self.integrated else QTableWidget(3, 16)
+        self.widget.pattern_table.setObjectName("IntegratedPatternTable" if self.integrated else "BreakGeneratorTable")
         self.widget.pattern_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.widget.pattern_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
         self.widget.pattern_table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -496,7 +497,7 @@ class BreakGeneratorUIBuilder:
         self.widget.pattern_table.setVerticalHeaderLabels(PATTERN_ROW_LABELS)
         self.widget.pattern_table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         self.widget.pattern_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-        self.widget.pattern_table.horizontalHeader().setMinimumSectionSize(PATTERN_CELL_SIZE)
+        self.widget.pattern_table.horizontalHeader().setMinimumSectionSize(30 if self.integrated else PATTERN_CELL_SIZE)
         self.widget.pattern_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.widget.pattern_table.setToolTip(
             "Clic gauche sur un Hit = jouer ce coup seul\n"
@@ -505,7 +506,7 @@ class BreakGeneratorUIBuilder:
             "plage et la boucler, clic droit = figer ou exporter la selection\n"
             "Anc = imposer un type | Lock = garder ce step au prochain Generer"
         )
-        self.widget.pattern_table.setFixedHeight(PATTERN_TABLE_HEIGHT)
+        self.widget.pattern_table.setFixedHeight(116 if self.integrated else PATTERN_TABLE_HEIGHT)
         self.widget.pattern_table.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
@@ -1077,4 +1078,8 @@ class BreakGeneratorUIBuilder:
                 QTabWidget#BreakGeneratorTabs > QTabBar::tab {{ background: {p.BG_HOVER}; color: {p.TEXT_MUTED}; border: none; border-radius: 12px; padding: 5px 9px; margin-right: 3px; font-weight: 400; }}
                 QTabWidget#BreakGeneratorTabs > QTabBar::tab:selected {{ background: {p.TEXT}; color: {p.BG_CARD}; border: none; }}
                 QLabel#BreakSectionTitle {{ font-weight: 500; }}
+                QTableWidget#IntegratedPatternTable {{ background: {p.BG_CARD}; border: 0; padding: 0; }}
+                QTableWidget#IntegratedPatternTable QHeaderView, QTableWidget#IntegratedPatternTable QHeaderView::section,
+                QTableWidget#IntegratedPatternTable QTableCornerButton::section {{ background: {p.BG_CARD}; border: 0; padding: 0; }}
+                QTableWidget#IntegratedPatternTable QPushButton {{ background: transparent; border: 0; padding: 0; min-height: 0; max-height: 16777215px; }}
             """)
