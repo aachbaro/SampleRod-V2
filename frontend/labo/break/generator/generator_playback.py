@@ -123,11 +123,12 @@ class BreakGeneratorPlaybackController:
         return self._execute_preview_request(request, path, float(duration_s or 0.0))
 
     # ---------------------------------------------------------------------- #
-    # BPM en direct pendant la lecture
+    # Paramètres de rendu en direct pendant la lecture
     # Le BPM est CUIT dans le rendu : rejouer le meme fichier plus vite
     # pitcherait tout le break et ne correspondrait plus a ce que « Rendre
     # artefact » produirait. On re-rend donc au nouveau tempo, en laissant la
     # boucle en cours tourner jusqu'a ce que le nouveau clip soit pret.
+    # Gate, Mono choke et Tail suivent exactement ce même chemin.
     # ---------------------------------------------------------------------- #
     def _is_live_loop(self) -> bool:
         return bool(self.widget._active_preview_looping and self._is_preview_playing())
@@ -656,6 +657,9 @@ class BreakGeneratorPlaybackController:
     def _on_preview_settings_changed(self, *_args) -> None:
         self._clear_preview_cache(stop_if_playing=False)
         self.widget._refresh_actions()
+        # BPM, Gate, Mono choke and Tail all use the same render-time
+        # override pipeline. No new pattern or seed is generated.
+        self._schedule_live_bpm_refresh()
 
     def _current_preview_signature(self) -> tuple[object, ...] | None:
         if self.widget._analysis_result is None or self.widget._generated_pattern is None:
@@ -666,7 +670,7 @@ class BreakGeneratorPlaybackController:
             int(getattr(self.widget._generated_pattern, "step_count", 0) or 0),
             int(getattr(self.widget._generated_pattern, "event_count", 0) or 0),
             round(float(self.widget.target_bpm_spin.value()), 4),
-            round(float(self.widget.gate_slider.value()) / 100.0, 4),
+            round(max(0.05, float(self.widget.gate_slider.value()) / 100.0), 4),
             bool(self.widget.mono_choke_check.isChecked()),
             str(self.widget.tail_mode_combo.currentData() or DEFAULT_PATTERN_TAIL_MODE),
         )

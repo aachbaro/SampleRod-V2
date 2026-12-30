@@ -116,6 +116,8 @@ class BreakGeneratorExportController:
             metadata={
                 "target_bpm": payload.target_bpm,
                 "tail_mode": payload.tail_mode,
+                "gate": payload.gate,
+                "mono_choke": payload.mono_choke,
                 "seed": payload.seed,
                 "bars": payload.bars,
                 "start_step": int(start_step),
@@ -137,7 +139,11 @@ class BreakGeneratorExportController:
         if not self.widget._matches_path(payload.source_path) or self.widget._render_request_mode is None:
             return
         signature = self.widget._render_requested_signature
-        if signature is None or int(getattr(payload, "seed", 0) or 0) != signature[1] or abs(float(payload.target_bpm) - signature[4]) > .0001:
+        if (signature is None or int(getattr(payload, "seed", 0) or 0) != signature[1]
+                or abs(float(payload.target_bpm) - signature[4]) > .0001
+                or abs(float(payload.gate) - signature[5]) > .0001
+                or bool(payload.mono_choke) != signature[6]
+                or payload.tail_mode != signature[7]):
             return
         self.widget._render_requested_signature = None
         self.widget._render_busy = False
@@ -208,6 +214,8 @@ class BreakGeneratorExportController:
                 metadata={
                     "target_bpm": payload.target_bpm,
                     "tail_mode": payload.tail_mode,
+                    "gate": payload.gate,
+                    "mono_choke": payload.mono_choke,
                     "seed": payload.seed,
                     "bars": payload.bars,
                     "event_count": int(getattr(payload.pattern, "event_count", 0) or 0),

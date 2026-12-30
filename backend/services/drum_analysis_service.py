@@ -204,6 +204,8 @@ class DrumPatternRender:
     seed: int
     bars: int
     pattern: Any
+    gate: float = 1.0
+    mono_choke: bool = False
 
 
 # Les trois modules du prototype (analyse, preview, generateur) sont lourds
@@ -665,6 +667,8 @@ class _DrumPatternRenderWorker(QThread):
                     seed=seed,
                     bars=bars,
                     pattern=self._pattern,
+                    gate=self._gate,
+                    mono_choke=self._mono_choke,
                 )
             )
         except Exception as exc:

@@ -199,8 +199,6 @@ class BreakGeneratorPanel(QWidget):
             self.pitch_curve_min_spin,
             self.pitch_curve_max_spin,
             self.pitch_amount_slider,
-            self.sequence_max_len_spin,
-            self.sequence_role_lock_check,
         )
         for widget in generation_controls:
             self._connect_change_signal(widget, self._mark_pattern_dirty)
@@ -213,10 +211,10 @@ class BreakGeneratorPanel(QWidget):
         )
         for widget in preview_controls:
             self._connect_change_signal(widget, self._on_preview_settings_changed)
-        # Le BPM suit la lecture en cours ; les autres reglages de rendu
-        # attendent le prochain Preview (les toucher pendant la boucle est
-        # rare, et un re-rendu par cran serait du gachis).
-        self.target_bpm_spin.valueChanged.connect(self._schedule_live_bpm_refresh)
+        # These parameters describe how to generate a sequence, not how to
+        # render an already-generated one. The latter remains playable/exportable.
+        for control in (self.sequence_max_len_spin, self.sequence_role_lock_check):
+            self._connect_change_signal(control, lambda *_: self.pattern._mark_generation_constraint_changed())
 
         self.motif_add_button.clicked.connect(self._add_motif)
         self.motif_cancel_button.clicked.connect(self._cancel_motif_edit)
