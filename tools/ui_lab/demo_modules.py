@@ -207,6 +207,8 @@ class BreakDemo(QWidget):
         self.generate.clicked.connect(self.regenerate);self.bars.valueChanged.connect(self.regenerate)
         self.preview.toggled.connect(self.toggle_preview);self.render.clicked.connect(lambda:self.rendered.emit(self.source_index))
         self.timer=QTimer(self);self.timer.setInterval(90);self.timer.timeout.connect(self.tick)
+    def stop_preview(self):
+        self.preview.setChecked(False)
     def regenerate(self,*_):
         self.seed+=1;self.pattern.make(16*self.bars.value(),self.seed)
     def toggle_preview(self,on):

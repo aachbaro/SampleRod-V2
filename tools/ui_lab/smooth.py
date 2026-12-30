@@ -17,6 +17,7 @@ def button_colors(b):
     checked=b.isCheckable() and b.isChecked()
     active=checked or bool(b.property("opened")==True)
     hover=b.underMouse() or b.isDown()
+    if name=="sampleTabClose":return ("#d5d9de" if hover else "#f3f3f3",None,"#555555")
     if name=="moduleHandle":return ("#efefef" if hover else "#ffffff",None,"#444444")
     if name=="tileClose" and hover:return "#b94b50",None,"#ffffff"
     if name=="audioGrip":return ("#cfe7d9" if hover else "#e8f3ec"),None,"#111111"
@@ -31,7 +32,7 @@ def draw_button(b):
     if b.width()<=0 or b.height()<=0:return
     p=QPainter(b)
     p.setRenderHints(QPainter.RenderHint.Antialiasing|QPainter.RenderHint.TextAntialiasing)
-    p.fillRect(b.rect(),QColor("#ffffff"))
+    if b.objectName()!="sampleTabClose":p.fillRect(b.rect(),QColor("#ffffff"))
     fill,border,ink=button_colors(b)
     name=b.objectName();radius=min(b.width(),b.height())/2
     if name=="moduleHandle":radius=10

@@ -10,6 +10,7 @@ from native_waveform import LabSandbox, NativeWaveStack, smoke_wave
 from smooth import SmoothButton, RoundedFrame, SmoothLineEdit, install_native_button_classes
 from demo_modules import BreakDemo,MiniWave,combo
 from settings_demo import PreferencesDialog
+from document_tabs import SampleTabs,DocumentModule
 from mosaic import Mosaic, LayoutStore, ModuleChip, MODULES, module_mime, module_key, keys, leaf
 
 START = time.perf_counter()
@@ -224,7 +225,7 @@ class StemRow(RoundedFrame):
     def mouseReleaseEvent(self,e):self.press=None;super().mouseReleaseEvent(e)
     def mouseDoubleClickEvent(self,e):self.opened.emit(self.i);e.accept()
 
-class StemsPane(QFrame):
+class StemDocument(QFrame):
     requested=Signal(int)
     opened=Signal(int)
     def __init__(self):
@@ -248,6 +249,10 @@ class StemsPane(QFrame):
         for result,kind in zip(self.results[i],("Voix","Drums","Bass","Autres")):
             item=self.outputs.show_fixture(result,f"{kind}  ·  {ITEMS[result][1]}");item.setSizeHint(QSize(0,62));item.setIcon(QIcon())
             track=StemRow(result,kind);track.opened.connect(self.opened.emit);self.outputs.setItemWidget(item,track)
+    def stop_preview(self):
+        for j in range(self.outputs.count()):
+            track=self.outputs.itemWidget(self.outputs.item(j))
+            if track:track.play.setChecked(False)
     def dragEnterEvent(self,e):
         if fixture_id(e.mimeData()) is not None:e.acceptProposedAction();self.caption.setText("Relâcher pour séparer (simulation)")
         else:e.ignore()
@@ -348,15 +353,21 @@ class Lab(QWidget):
         self.save.clicked.connect(self.rename);self.name.returnPressed.connect(self.rename)
         self.prev=Circle("prev","Son précédent");self.next=Circle("next","Son suivant")
         e.addLayout(row(self.grip,self.title,self.save,None,self.meta,self.prev,self.next))
-        self.wave=NativeWaveStack(self.sandbox,DURATIONS);e.addWidget(self.wave,0);e.addStretch(1)
+        self.wave_tabs=SampleTabs(lambda i:ITEMS[i]);self.wave_tabs.opened.connect(self.open_sample)
+        e.insertWidget(0,self.wave_tabs)
+        self.wave=NativeWaveStack(self.sandbox,DURATIONS,store.path.with_name("wave-metadata.json"),SOURCE_COUNT);e.addWidget(self.wave,0);e.addStretch(1)
         artifacts,al=panel("inset",0)
         self.artifacts=FixtureList()
         for name,dur,display in (("Découpe 01",2.4,"Découpe 01 · 02,40 s"),("Découpe 02",1.05,"Découpe 02 · 01,05 s")):
             self.artifacts.show_fixture(make_fixture(name,dur,"Artefact"),display)
         self.artifacts.itemDoubleClicked.connect(lambda item:self.open_sample(item.data(ROLE)))
         al.addWidget(label("2 résultats fictifs","muted"));al.addWidget(self.artifacts,1)
-        self.stems=StemsPane();self.stems.opened.connect(self.open_sample)
-        self.break_demo=BreakDemo(fixture_id,lambda i:ITEMS[i]);self.break_demo.rendered.connect(self.render_break_mock)
+        def stem_document(i):
+            doc=StemDocument();doc.opened.connect(self.open_sample);doc.set_source(i);return doc
+        def break_document(i):
+            doc=BreakDemo(fixture_id,lambda i:ITEMS[i]);doc.set_source(i);doc.rendered.connect(lambda source,d=doc:self.render_break_mock(source,d));return doc
+        self.stems=DocumentModule(lambda i:ITEMS[i],fixture_id,stem_document,0)
+        self.break_demo=DocumentModule(lambda i:ITEMS[i],fixture_id,break_document,1)
         bodies={"waveform":wavepanel,"artifacts":artifacts,"stems":self.stems,"break":self.break_demo}
         for key,caption,detail in (
             ("compose","Composition","Assembler · séquencer · exporter"),
@@ -389,7 +400,12 @@ class Lab(QWidget):
         footer=label("    LABO · données fictives, aucune synchronisation     |     F5 : style à chaud     |     Waveform native, sortie silencieuse","muted")
         main.addWidget(footer)
         # Initial fixture is visual only, even when waveform is hidden.
-        self.open_sample(0,ensure_wave=False)
+        saved_active=self.wave.saved_active
+        self.wave_tabs.blockSignals(True)
+        for i in self.wave.saved_tabs:self.wave_tabs.open(i)
+        self.wave_tabs.blockSignals(False)
+        self.open_sample(saved_active,ensure_wave=False)
+        self.wave_tabs.changed.connect(lambda:self.wave.set_open_tabs(self.wave_tabs.ids(),self.current))
         if demo or demo_module=="stems":self.stems.set_source(0)
         self.reload_style();self.layout_changed()
         self.style_timer=QTimer(self);self.style_timer.setInterval(500);self.style_timer.timeout.connect(self.check_style);self.style_timer.start()
@@ -410,11 +426,14 @@ class Lab(QWidget):
         except OSError:pass
     def open_sample(self,i,ensure_wave=True):
         if i is None or not 0<=i<len(ITEMS):return
-        self.current=i;self.grip.index=i
         if ensure_wave and "waveform" not in keys(self.mosaic.tree):self.mosaic.add("waveform")
+        if i==self.current:return
+        self.current=i;self.grip.index=i
         name,duration,category=ITEMS[i]
         self.title.setText(name);self.meta.setText(f"{duration} · WAV · {category}")
-        self.name.setText(name);self.wave.generate(i)
+        self.name.setText(name);self.wave.generate(i);self.wave_tabs.open(i)
+        self.wave.set_open_tabs(self.wave_tabs.ids(),i)
+        self.wave.flush()
         # Only the mock fixture MIME is intercepted on the native graph surface.
         native=self.wave.currentWidget();native.plot.viewport().installEventFilter(self)
         self.mosaic.tiles["waveform"].watch_children()
@@ -462,8 +481,8 @@ class Lab(QWidget):
         btn.clicked.connect(lambda checked,b=btn:self.assign(b,self.current))
         btn.dropped.connect(lambda i,b=btn:self.assign(b,i))
         return btn
-    def render_break_mock(self,i):
-        dur=self.break_demo.bars.value()*240/max(1,self.break_demo.bpm.value())
+    def render_break_mock(self,i,doc):
+        dur=doc.bars.value()*240/max(1,doc.bpm.value())
         out=make_fixture(f"Break généré {self.artifacts.count()+1:02}",dur,"Break")
         self.artifacts.show_fixture(out);self.status.setText("Break fictif → artefacts")
         self.mosaic.add("artifacts")
@@ -510,18 +529,23 @@ def smoke_layout(w):
     # Real mock UI drop into Stems creates four independently draggable fixtures.
     source_mime=fixture_mime(0)
     stem_event=QDropEvent(QPointF(5,5),Qt.DropAction.CopyAction,source_mime,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier)
-    w.stems.dropEvent(stem_event);assert stem_event.isAccepted() and w.stems.outputs.count()==4
-    output_id=w.stems.outputs.item(0).data(ROLE);assert output_id>=SOURCE_COUNT
+    w.stems.dropEvent(stem_event);assert stem_event.isAccepted() and w.stems.current_doc.outputs.count()==4
+    original_stems=w.stems.current_doc
+    w.stems.set_source(1);assert w.stems.sample_tabs.count()==2 and w.stems.current_doc is not original_stems
+    w.stems.sample_tabs.close_id(0);w.stems.set_source(0);assert w.stems.current_doc is original_stems
+    output_id=w.stems.current_doc.outputs.item(0).data(ROLE);assert output_id>=SOURCE_COUNT
     output_mime=fixture_mime(output_id)
     out_drop=QDropEvent(QPointF(5,5),Qt.DropAction.CopyAction,output_mime,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier)
     w.workshop.dropEvent(out_drop);assert w.current==output_id
     bin_drop=QDropEvent(QPointF(5,5),Qt.DropAction.CopyAction,output_mime,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier)
     w.bins[0].dropEvent(bin_drop);assert output_id in w.bins[0].members
     w.open_sample(0)
-    demo=w.break_demo;old_seed=demo.seed;demo.generate.click();assert demo.seed>old_seed and len(demo.pattern.hits)==16
+    demo=w.break_demo.current_doc;old_seed=demo.seed;demo.generate.click();assert demo.seed>old_seed and len(demo.pattern.hits)==16
     demo.bars.setValue(2);assert len(demo.pattern.hits)==32;demo.bars.setValue(1)
     demo.preview.setChecked(True);assert demo.timer.isActive();demo.preview.setChecked(False)
     old_count=w.artifacts.count();demo.render.click();assert w.artifacts.count()==old_count+1
+    demo.bars.setValue(3);w.break_demo.set_source(0);assert w.break_demo.current_doc is not demo
+    w.break_demo.sample_tabs.close_id(1);w.break_demo.set_source(1);assert w.break_demo.current_doc is demo and demo.bars.value()==3
     w.mosaic.finish_motion();w.mosaic.remove("artifacts");QTest.qWait(330)
     w.mosaic.remove("break");QTest.qWait(330);w.mosaic.remove("stems");QTest.qWait(330);QApplication.processEvents()
     assert keys(w.mosaic.tree)==["waveform"] and w.mosaic.store.load()==w.mosaic.tree
@@ -546,6 +570,19 @@ def smoke_layout(w):
     event=QDropEvent(QPointF(10,10),Qt.DropAction.CopyAction,mime,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier)
     w.workshop.dropEvent(event);assert event.isAccepted() and w.current==1
     assert not w.wave.currentWidget().is_stereo
+    native=w.wave.currentWidget();native.add_marker(.7)
+    import pyqtgraph as pg
+    native.region=native.region_controller.region_cls([.4,1.2],brush=pg.mkBrush(255,255,255,40),pen=pg.mkPen("c",width=1))
+    native.region.setBounds([0,native.duration]);native.plot.addItem(native.region);native.on_region_changed()
+    native.loop_button.setChecked(True);native.plot.setXRange(.2,2,padding=0)
+    w.open_sample(0);w.wave_tabs.close_id(1);w.open_sample(1)
+    assert w.wave.currentWidget() is native and any(abs(x-.7)<.001 for x in native.markers)
+    w.wave.flush();assert "1" in w.wave.metadata
+    fresh=NativeWaveStack(w.sandbox,DURATIONS,w.wave.metadata_path,SOURCE_COUNT);fresh.generate(1)
+    restored=fresh.currentWidget();assert any(abs(x-.7)<.001 for x in restored.markers)
+    assert restored.region is not None and abs(restored.play_start-.4)<.001 and abs(restored.play_end-1.2)<.001
+    assert restored.loop_enabled and fresh.saved_active==1 and 1 in fresh.saved_tabs
+    fresh.stop_all();fresh.deleteLater()
     external=QMimeData();external.setText("C:/music.wav")
     invalid=QDropEvent(QPointF(10,10),Qt.DropAction.CopyAction,external,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier)
     w.workshop.dropEvent(invalid);assert not invalid.isAccepted() and w.current==1
@@ -570,7 +607,7 @@ def smoke_layout(w):
     toggle=d.controls[("Interface","Animations")];toggle.click();assert not toggle.isChecked()
     d.apply_button.click();assert "simulation" in d.status.text()
     d.close();assert not d.isVisible()
-    print("THREE_PANE_SMOKE_OK SETTINGS_SMOKE_OK",flush=True)
+    print("THREE_PANE_SMOKE_OK SETTINGS_SMOKE_OK DOCUMENT_TABS_SMOKE_OK",flush=True)
 
 def main():
     parser=argparse.ArgumentParser()
@@ -579,6 +616,7 @@ def main():
     parser.add_argument("--explorer",action="store_true",help="Capture ou ouvrir l’explorateur plutôt que l’historique")
     parser.add_argument("--demo-layout",action="store_true",help="Aperçu de mosaïque sans toucher à la disposition enregistrée")
     parser.add_argument("--demo-module",choices=["break","stems"],help="Aperçu d’un module seul, sans modifier la disposition personnelle")
+    parser.add_argument("--demo-tabs",action="store_true",help="Illustrer plusieurs onglets fictifs")
     parser.add_argument("--settings",action="store_true",help="Ouvrir la maquette de préférences")
     parser.add_argument("--preview-drop",action="store_true",help="Afficher la prévisualisation d’un dépôt dans la capture")
     args=parser.parse_args()
@@ -589,7 +627,7 @@ def main():
     for path in (ROOT/"fonts").glob("*.ttf"):QFontDatabase.addApplicationFont(str(path))
     family="Space Grotesk" if "Space Grotesk" in QFontDatabase.families() else "Segoe UI"
     app.setFont(QFont(family,11))
-    storage=(sandbox.root/"workspace.json" if args.smoke or args.screenshot or args.demo_layout or args.demo_module else Path(os.environ["LOCALAPPDATA"])/"SampleRodVisualLab"/"workspace.json")
+    storage=(sandbox.root/"workspace.json" if args.smoke or args.screenshot or args.demo_layout or args.demo_module or args.demo_tabs else Path(os.environ["LOCALAPPDATA"])/"SampleRodVisualLab"/"workspace.json")
     w=Lab(sandbox,LayoutStore(storage),demo=args.demo_layout,demo_module=args.demo_module);w.show()
     def ready():
         try:
@@ -598,6 +636,9 @@ def main():
             if args.explorer:w.reserve_tabs.setCurrentIndex(1)
             if args.preview_drop:
                 w.mosaic.tiles["waveform"].show_preview("stems","right");QTest.qWait(205)
+            if args.demo_tabs:
+                for i in (0,1,2):w.open_sample(i)
+                w.open_sample(0);w.mosaic.add("stems");w.stems.set_source(1);w.stems.set_source(2);w.stems.set_source(0);QTest.qWait(350)
             if args.settings:w.open_settings()
             if args.screenshot:
                 app.processEvents()
@@ -608,6 +649,6 @@ def main():
             import traceback;traceback.print_exc();app.exit(1)
     QTimer.singleShot(0,ready)
     try:return app.exec()
-    finally:w.wave.stop_all();sandbox.close()
+    finally:w.wave.set_open_tabs(w.wave_tabs.ids(),w.current);w.wave.flush();w.wave.stop_all();sandbox.close()
 if __name__=="__main__":
     sys.exit(main())

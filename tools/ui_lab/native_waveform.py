@@ -182,17 +182,77 @@ class LabSandbox:
         self.temp.cleanup()
 
 class NativeWaveStack(QStackedWidget):
-    def __init__(self,sandbox,durations):
+    def __init__(self,sandbox,durations,metadata_path=None,source_count=0):
         super().__init__()
         self.sandbox=sandbox;self.durations=durations;self.waves={}
+        self.metadata_path=Path(metadata_path) if metadata_path is not None else sandbox.root/"wave-metadata.json"
+        self.source_count=source_count;self.metadata={};self.saved_tabs=[];self.saved_active=0
         self.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Maximum)
+        try:
+            import json
+            data=json.loads(self.metadata_path.read_text(encoding="utf-8"))
+            if data.get("schema")==1:
+                self.metadata=data.get("samples",{}) if isinstance(data.get("samples"),dict) else {}
+                self.saved_tabs=list(dict.fromkeys(i for i in data.get("tabs",[]) if type(i) is int and 0<=i<source_count))
+                i=data.get("active");self.saved_active=i if type(i) is int and 0<=i<source_count else (self.saved_tabs[-1] if self.saved_tabs else 0)
+        except (OSError,ValueError,TypeError,AttributeError):pass
     def generate(self,index):
         previous=self.currentWidget()
-        if previous is not None: previous.stop_audio()
+        if previous is not None:previous.stop_audio()
         if index not in self.waves:
             w=self.sandbox.make_wave(index,self.durations[index])
             self.waves[index]=w;self.addWidget(w)
+            if index<self.source_count:self.restore(w,self.metadata.get(str(index),{}))
         self.setCurrentWidget(self.waves[index])
+    def set_open_tabs(self,ids,active):
+        self.saved_tabs=[i for i in ids if 0<=i<self.source_count]
+        if 0<=active<self.source_count:self.saved_active=active
+    @staticmethod
+    def restore(w,state):
+        """Only restore metadata from a matching unchanged fixture duration."""
+        if not isinstance(state,dict):return
+        import math
+        def valid(t):return type(t) in (float,int) and math.isfinite(t) and 0<=t<=w.duration
+        if not valid(state.get("duration")) or abs(state["duration"]-w.duration)>1e-4:return
+        markers=state.get("markers",[])
+        if isinstance(markers,list):
+            old=w._record_history;w._record_history=False
+            try:
+                for t in markers[:4096]:
+                    if valid(t):w.add_marker(float(t))
+            finally:w._record_history=old
+        region=state.get("selection")
+        if isinstance(region,list) and len(region)==2 and all(valid(t) for t in region) and region[0]<region[1]:
+            import pyqtgraph as pg
+            w.region=w.region_controller.region_cls(region,brush=pg.mkBrush(255,255,255,40),pen=pg.mkPen("c",width=1))
+            w.region.setBounds([0,w.duration]);w.region._parent=w
+            w.region.sigRegionChanged.connect(w.on_region_changed);w.region.sigRegionChangeFinished.connect(w.on_region_changed)
+            w.plot.addItem(w.region);w.on_region_changed()
+        elif valid(state.get("cursor")):w._set_play_start_cursor(state["cursor"])
+        view=state.get("view")
+        if isinstance(view,list) and len(view)==2 and all(valid(t) for t in view) and view[0]<view[1]:
+            w.plot.setXRange(*view,padding=0)
+        w.loop_button.setChecked(bool(state.get("loop",False)))
+    def flush(self):
+        import json,math
+        # The catalogue of generated mock derivatives is session-local. Do not
+        # persist transient IDs: only the six deterministic original fixtures.
+        for i,w in self.waves.items():
+            if i>=self.source_count or abs(w.duration-self.durations[i])>1e-4:continue
+            self.metadata[str(i)]={"duration":float(w.duration),
+                "markers":[float(x) for x in w.markers if math.isfinite(x)],
+                "selection":[float(x) for x in w.region.getRegion()] if w.region is not None else None,
+                "cursor":float(w.play_start),"view":[max(0.,min(float(w.duration),float(x))) for x in w.plot.getViewBox().viewRange()[0]],
+                "loop":bool(w.loop_enabled)}
+        self.metadata_path.parent.mkdir(parents=True,exist_ok=True)
+        from tempfile import NamedTemporaryFile
+        tmp=None
+        try:
+            with NamedTemporaryFile(mode="w",encoding="utf-8",dir=self.metadata_path.parent,delete=False) as f:
+                tmp=Path(f.name);json.dump({"schema":1,"samples":self.metadata,"tabs":self.saved_tabs,"active":self.saved_active},f,ensure_ascii=False)
+            tmp.replace(self.metadata_path)
+        finally:
+            if tmp and tmp.exists():tmp.unlink()
     def stop_all(self):
         for w in self.waves.values(): w.stop_audio()
 

@@ -38,3 +38,10 @@ Le vrai moteur importe davantage de dépendances : démarrage chaud observé ~2,
 - La roue dentée au-dessus des bins ouvre les préférences fictives (Audio, Bibliothèques, Interface, Services). `--settings` ouvre directement cette fenêtre.
 - `SAMPLEROD_LAB_REDUCE_MOTION=1` désactive les transitions.
 - Aucun changement dans le moteur audio, la banque réelle ou Jardin. Vérifier avec `--smoke`.
+
+### Onglets de travail
+
+- Waveform, Stems et Break ouvrent un onglet par sample et conservent leurs documents indépendants pendant toute la session. Fermer un onglet ne détruit pas le document ; rouvrir le même son restaure le travail. Le dernier onglet reste ouvert ; fermer le module libère visuellement sa place.
+- Les flèches Waveform parcourent toujours les sons de la réserve ; les onglets peuvent être réordonnés.
+- Waveform mémorise sur disque les marqueurs, la sélection, la boucle, le zoom et les onglets des six sources fictives stables, séparément de la disposition. Les sons dérivés et les paramètres fictifs de Break/Stems restent propres à la session ; aucune donnée audio du prototype n'est persistée. Si une édition native a changé la durée, la sauvegarde des métadonnées n'écrase pas celles de la source initiale.
+- `--demo-tabs` illustre trois onglets dans Waveform et Stems ; les tests de restauration sont inclus dans `--smoke`.
