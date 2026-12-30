@@ -450,8 +450,16 @@ class BreakGeneratorPatternController:
         )
         self.widget.render_button.setEnabled(can_use_pattern and not self.widget._generation_busy)
         if hasattr(self.widget, "stop_button"):
-            self.widget.preview_button.setEnabled(can_use_pattern and not self.widget._generation_busy and not self.widget._is_preview_playing())
-            self.widget.stop_button.setEnabled(self.widget._is_preview_playing() or self.widget._render_request_mode == "preview")
+            playing = self.widget._is_preview_playing()
+            self.widget.preview_button.setChecked(playing)
+            self.widget.stop_button.setEnabled(playing or self.widget._render_request_mode == "preview")
+            # IconButton's integrated paint uses a cached theme-coloured icon.
+            # Recolour on actual state transitions, including disabled state.
+            for button in (self.widget.preview_button, self.widget.stop_button):
+                state = int(button.isEnabled()) + 2 * int(button.isChecked())
+                if button.property("transportIconState") != state:
+                    button.setProperty("transportIconState", state)
+                    button._refresh_icon()
         if hasattr(self.widget, "waveform_button"):
             self.widget.waveform_button.setEnabled(can_use_pattern and not self.widget._generation_busy)
 

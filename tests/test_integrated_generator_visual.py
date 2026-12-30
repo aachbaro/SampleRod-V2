@@ -144,10 +144,14 @@ def child():
             if panel._active_preview_path: break
         assert panel._active_preview_request == {"kind":"loop_range", "start_step":2, "end_step":4}, diagnostics
         assert panel._active_preview_path and panel._is_preview_playing()
+        assert panel.preview_button.isChecked() and panel.stop_button.isEnabled()
         panel.stop_button.click(); assert not panel._active_preview_path
+        assert not panel.preview_button.isChecked() and panel.preview_button.isEnabled() and not panel.stop_button.isEnabled()
         QTest.qWait(200)
         panel.preview_button.click(); assert panel._active_preview_request["kind"] == "loop_range"
-        QTest.qWait(200); panel.stop_button.click()
+        assert panel.stop_button.isEnabled()
+        panel.stop_button.click()
+        assert not panel._active_preview_path and not panel.preview_button.isChecked()
         QTest.mouseClick(view, Qt.MouseButton.LeftButton, pos=point(2)); QTest.qWait(50)
         from PySide6.QtWidgets import QMenu
         menu = app.activePopupWidget()
@@ -180,6 +184,10 @@ def child():
         panel.pattern._refresh_pattern_visual_state(panel._generated_pattern)
         panel.pattern._refresh_pattern_interaction_label(step_count=table.columnCount())
         host.resize(640,900); QTest.qWait(100)
+        assert not panel._is_preview_playing() and panel.preview_button.isEnabled() and not panel.stop_button.isEnabled()
+        for button in (panel.preview_button, panel.stop_button):
+            img = button.grab().toImage()
+            assert img.pixelColor(img.width()//2,img.height()//2).name() != theme.manager.p.BG_CARD
         capture = os.environ.get("SAMPLEROD_GENERATOR_CAPTURE")
         if capture:
             host.grab().save(capture)
