@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRect, Qt
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -26,6 +26,9 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QSpinBox,
+    QStyle,
+    QStyleOptionComboBox,
+    QStyleOptionSpinBox,
     QTabWidget,
     QTableWidget,
     QVBoxLayout,
@@ -229,7 +232,8 @@ class BreakGeneratorUIBuilder:
             bar.setElideMode(Qt.TextElideMode.ElideRight)
             bar.setExpanding(True)
             bar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            bar.setMinimumWidth(290)
+            bar.setMinimumWidth(0)
+            self.widget.tab_widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
         def _fl(text: str) -> QLabel:
             lbl = QLabel(text)
@@ -452,22 +456,10 @@ class BreakGeneratorUIBuilder:
         _rrl.setSpacing(12)
         _rrl.addWidget(self._build_knob_cell("Gate", self.widget.gate_slider))
         _rrl.addWidget(self.widget.mono_choke_check)
-        _tail_block = QHBoxLayout()
-        _tail_block.setSpacing(6)
-        _tail_block.addWidget(_fl("Tail"))
-        _tail_block.addWidget(self.widget.tail_mode_combo)
-        if self.integrated:
-            tail_widget = QWidget(); tail_widget.setLayout(_tail_block); _rrl.addWidget(tail_widget)
-        else:
-            _rrl.addLayout(_tail_block)
-        _seq_block = QHBoxLayout()
-        _seq_block.setSpacing(6)
-        _seq_block.addWidget(_fl("Seq. max"))
-        _seq_block.addWidget(self.widget.sequence_max_len_spin)
-        if self.integrated:
-            seq_widget = QWidget(); seq_widget.setLayout(_seq_block); _rrl.addWidget(seq_widget)
-        else:
-            _rrl.addLayout(_seq_block)
+        # Fields are atomic flow items: labels over controls prevent a long
+        # option or a narrow numeric field from competing with its caption.
+        self._add_field(_rrl, "Tail", self.widget.tail_mode_combo)
+        self._add_field(_rrl, "Seq. max", self.widget.sequence_max_len_spin)
         _rrl.addWidget(self.widget.sequence_role_lock_check)
         self._finish_row(_rrl)
         _rtl.addWidget(_render_row)
@@ -624,7 +616,8 @@ class BreakGeneratorUIBuilder:
         hint_lbl.setObjectName("BreakSectionHint")
         editor_l.addWidget(hint_lbl)
 
-        steps_row = QHBoxLayout()
+        steps_host = QWidget() if self.integrated else None
+        steps_row = self._row_layout(steps_host, 3) if self.integrated else QHBoxLayout()
         steps_row.setContentsMargins(0, 0, 0, 0)
         steps_row.setSpacing(3)
         steps_row.addWidget(_fl("Steps :"))
@@ -637,51 +630,57 @@ class BreakGeneratorUIBuilder:
             steps_row.addWidget(_btn)
             w.motif_step_buttons.append(_btn)
 
-        steps_row.addSpacing(8)
-        steps_row.addWidget(_fl("Len :"))
+        if not self.integrated:
+            steps_row.addSpacing(8)
+            steps_row.addWidget(_fl("Len :"))
         w.motif_length_spin = QSpinBox()
         w.motif_length_spin.setObjectName("BreakGeneratorSpin")
         w.motif_length_spin.setRange(4, 8)
         w.motif_length_spin.setValue(8)
         w.motif_length_spin.setFixedWidth(58)
-        steps_row.addWidget(w.motif_length_spin)
-        steps_row.addStretch()
-        editor_l.addLayout(steps_row)
+        if self.integrated:
+            self._add_field(steps_row, "Len", w.motif_length_spin)
+            editor_l.addWidget(steps_host)
+        else:
+            steps_row.addWidget(w.motif_length_spin)
+            steps_row.addStretch()
+            editor_l.addLayout(steps_row)
 
-        props_row = QHBoxLayout()
+        props_host = QWidget() if self.integrated else None
+        props_row = self._row_layout(props_host, 6) if self.integrated else QHBoxLayout()
         props_row.setContentsMargins(0, 0, 0, 0)
         props_row.setSpacing(8)
 
-        props_row.addWidget(_fl("Nom :"))
         w.motif_name_input = QLineEdit()
         w.motif_name_input.setObjectName("BreakGeneratorInput")
         w.motif_name_input.setPlaceholderText("Motif 1")
         w.motif_name_input.setMaximumWidth(120)
-        props_row.addWidget(w.motif_name_input)
+        self._add_field(props_row, "Nom", w.motif_name_input)
 
-        props_row.addWidget(_fl("Base :"))
         w.motif_base_prob_spin = QSpinBox()
         w.motif_base_prob_spin.setObjectName("BreakGeneratorSpin")
         w.motif_base_prob_spin.setRange(0, 100)
         w.motif_base_prob_spin.setValue(60)
         w.motif_base_prob_spin.setSuffix("%")
         w.motif_base_prob_spin.setFixedWidth(76)
-        props_row.addWidget(w.motif_base_prob_spin)
+        self._add_field(props_row, "Base", w.motif_base_prob_spin)
 
-        props_row.addWidget(_fl("Rôle :"))
         w.motif_role_combo = QComboBox()
         w.motif_role_combo.setObjectName("BreakGeneratorCombo")
         for _key, _label in _MOTIF_ROLE_OPTIONS:
             w.motif_role_combo.addItem(_label, _key)
         w.motif_role_combo.setFixedWidth(110)
-        props_row.addWidget(w.motif_role_combo)
+        self._add_field(props_row, "Rôle", w.motif_role_combo)
 
-        props_row.addStretch()
+        self._finish_row(props_row)
 
         w.motif_add_button = QPushButton("+ Ajouter")
         w.motif_add_button.setObjectName("BreakGeneratorAction")
         props_row.addWidget(w.motif_add_button)
-        editor_l.addLayout(props_row)
+        if self.integrated:
+            editor_l.addWidget(props_host)
+        else:
+            editor_l.addLayout(props_row)
 
         _mtl.addWidget(editor_frame)
 
@@ -803,6 +802,47 @@ class BreakGeneratorUIBuilder:
             if hasattr(widget, candidate):
                 getattr(widget, candidate).connect(callback)
                 return
+
+    def _fit_integrated_controls(self) -> None:
+        """Use actual styled edit-field geometry, not raw fixed pixel guesses.
+
+        The global QSS adds padding and custom arrows; Qt's size hints for a
+        styled spin/combobox can omit some of that space. Measure the longest
+        legal value in the final font, plus the real style's non-text area.
+        Keep each field fixed at its own compact minimum so FlowLayout wraps.
+        """
+        w = self.widget
+        for control in w.findChildren(QComboBox):
+            if control.objectName() != "BreakGeneratorCombo":
+                continue
+            control.ensurePolished()
+            opt = QStyleOptionComboBox(); control.initStyleOption(opt)
+            opt.rect = QRect(0, 0, 320, max(32, control.sizeHint().height()))
+            edit = control.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, opt,
+                                                  QStyle.SubControl.SC_ComboBoxEditField, control)
+            text = max((control.fontMetrics().horizontalAdvance(control.itemText(i))
+                        for i in range(control.count())), default=0)
+            # The native label paint adds a small horizontal inset of its own.
+            width = max(50, text + max(20, opt.rect.width() - edit.width()) + 8)
+            control.setFixedWidth(width)
+            control.updateGeometry()
+        for control in [*w.findChildren(QSpinBox), *w.findChildren(QDoubleSpinBox)]:
+            if control.objectName() != "BreakGeneratorSpin":
+                continue
+            control.ensurePolished()
+            opt = QStyleOptionSpinBox(); control.initStyleOption(opt)
+            opt.rect = QRect(0, 0, 320, max(32, control.sizeHint().height()))
+            edit = control.style().subControlRect(QStyle.ComplexControl.CC_SpinBox, opt,
+                                                  QStyle.SubControl.SC_SpinBoxEditField, control)
+            prefix, suffix = control.prefix(), control.suffix()
+            values = [prefix + control.textFromValue(v) + suffix for v in (control.minimum(), control.maximum(), control.value())]
+            if control.specialValueText(): values.append(control.specialValueText())
+            line = control.lineEdit()
+            text = max(line.fontMetrics().horizontalAdvance(value) for value in values)
+            margins = line.textMargins()
+            width = max(48, text + max(20, opt.rect.width() - edit.width()) + margins.left() + margins.right() + 10)
+            control.setFixedWidth(width)
+            control.updateGeometry()
 
     def _apply_styles(self) -> None:
         p = theme.manager.p
@@ -1081,7 +1121,7 @@ class BreakGeneratorUIBuilder:
                 QPushButton#BreakGeneratorAction {{ background: {p.BG_CARD}; border-radius: 12px; padding: 4px 8px; font-weight: 400; }}
                 QPushButton#BreakGeneratorAction[primaryAction="true"] {{ background: transparent; color: {p.TEXT}; border: 0; }}
                 QPushButton#BreakGeneratorAction[primaryAction="true"]:enabled {{ background: transparent; color: #141414; border: 0; }}
-                QComboBox#BreakGeneratorCombo, QSpinBox#BreakGeneratorSpin, QDoubleSpinBox#BreakGeneratorSpin {{ border-radius: 11px; }}
+                QComboBox#BreakGeneratorCombo, QSpinBox#BreakGeneratorSpin, QDoubleSpinBox#BreakGeneratorSpin {{ border-radius: 11px; padding: 3px 6px; }}
                 QTabWidget#BreakGeneratorTabs::pane {{ border: none; background: transparent; }}
                 QTabWidget#BreakGeneratorTabs > QTabBar::tab {{ background: {p.BG_HOVER}; color: {p.TEXT_MUTED}; border: none; border-radius: 12px; padding: 5px 9px; margin-right: 3px; font-weight: 400; }}
                 QTabWidget#BreakGeneratorTabs > QTabBar::tab:selected {{ background: {p.TEXT}; color: {p.BG_CARD}; border: none; }}
@@ -1091,3 +1131,4 @@ class BreakGeneratorUIBuilder:
                 QTableWidget#IntegratedPatternTable QTableCornerButton::section {{ background: {p.BG_CARD}; border: 0; padding: 0; }}
                 QTableWidget#IntegratedPatternTable QPushButton {{ background: transparent; border: 0; padding: 0; min-height: 0; max-height: 16777215px; }}
             """)
+            self._fit_integrated_controls()
