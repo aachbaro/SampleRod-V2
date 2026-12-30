@@ -64,8 +64,13 @@ def child():
         def clear_audio(self,*_,**__): raise AssertionError("Unexpected playback stop")
         def play(self,*_,**__): raise AssertionError("Unexpected playback")
     ctx = SimpleNamespace(audio_player=Player()); service = DrumAnalysisService(ctx)
-    panel = panel_cls(ctx,service); host = QWidget(); host.setObjectName("GeneratorVisualFixture"); host.setStyleSheet("QWidget#GeneratorVisualFixture { background: #ffffff; }"); layout = QVBoxLayout(host)
-    scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(panel); layout.addWidget(scroll)
+    # Real native Break parent matters: its medium-grey surface previously
+    # leaked through the transparent generator and exposed square QSS edges.
+    ctx.drum_analysis = service
+    break_widget = importlib.import_module("frontend.labo.break.break_widget").BreakWidget(ctx)
+    break_widget._on_tab_clicked(2)
+    panel = break_widget.generator_panel; host = QWidget(); host.setObjectName("GeneratorVisualFixture"); host.setStyleSheet("QWidget#GeneratorVisualFixture { background: #ffffff; }"); layout = QVBoxLayout(host)
+    scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(break_widget); layout.addWidget(scroll)
     host.resize(640,750); host.show(); QTest.qWait(50)
     try:
         assert len(panel.mode_chips.buttons) == panel.mode_combo.count() == 2
@@ -85,6 +90,11 @@ def child():
             QTest.qWait(30)
             if panel.rendered_waveform._peaks is not None: break
         assert panel._generated_pattern is not None, diagnostics
+        QTest.qWait(70)
+        assert panel.grab().toImage().pixelColor(2,2).name() == theme.manager.p.BG_CARD
+        primary = panel.generate_button.grab().toImage()
+        assert primary.pixelColor(0,0).name() != "#f8d96e"
+        assert primary.pixelColor(primary.width()//2,3).name() == "#f8d96e"
         assert panel.rendered_waveform._peaks is not None, diagnostics
         assert len(panel.rendered_waveform._peaks[0]) > 50
         assert max(panel.rendered_waveform._peaks[1]) > .02
@@ -107,6 +117,7 @@ def child():
             panel.tab_widget.setCurrentIndex(3); QTest.qWait(50)
             host.grab().save(str(Path(capture).with_name(Path(capture).stem+"-render.png")))
             theme.manager.set_theme("dark"); host.setStyleSheet("QWidget#GeneratorVisualFixture { background: #232428; }"); QTest.qWait(70)
+            assert panel.grab().toImage().pixelColor(2,2).name() == theme.manager.p.BG_CARD
             host.grab().save(str(Path(capture).with_name(Path(capture).stem+"-dark.png")))
         # Stale callbacks for a prior analysis of this same path cannot resurrect it.
         old = panel._generated_pattern

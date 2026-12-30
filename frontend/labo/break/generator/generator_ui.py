@@ -38,6 +38,7 @@ from backend.services.drum_analysis_service import (
 )
 from frontend.styles import theme
 from frontend.ui import icon_qss_url, FlowLayout
+from frontend.ui.rounded_surfaces import RoundedPushButton
 
 from .generator_constants import (
     DEFAULT_PITCH_SEQUENCE,
@@ -117,7 +118,7 @@ class BreakGeneratorUIBuilder:
         actions.setContentsMargins(0, 0, 0, 0)
         actions.setSpacing(6)
 
-        self.widget.generate_button = QPushButton("Generer")
+        self.widget.generate_button = RoundedPushButton("Générer", surface="primary") if self.integrated else QPushButton("Generer")
         self.widget.generate_button.setObjectName("BreakGeneratorAction")
         if self.integrated:
             self.widget.generate_button.setProperty("primaryAction", True)
@@ -1066,8 +1067,11 @@ class BreakGeneratorUIBuilder:
 
         if self.integrated:
             self.widget.setStyleSheet(self.widget.styleSheet() + f"""
+                QWidget#BreakGeneratorRoot {{ background: {p.BG_CARD}; }}
                 QFrame#BreakGeneratorFrame, QFrame#BreakGeneratorSection {{ background: transparent; border: none; }}
                 QPushButton#BreakGeneratorAction {{ background: {p.BG_CARD}; border-radius: 12px; padding: 4px 8px; font-weight: 400; }}
+                QPushButton#BreakGeneratorAction[primaryAction="true"] {{ background: transparent; color: {p.TEXT}; border: 0; }}
+                QPushButton#BreakGeneratorAction[primaryAction="true"]:enabled {{ background: transparent; color: #141414; border: 0; }}
                 QComboBox#BreakGeneratorCombo, QSpinBox#BreakGeneratorSpin, QDoubleSpinBox#BreakGeneratorSpin {{ border-radius: 11px; }}
                 QTabWidget#BreakGeneratorTabs::pane {{ border: none; background: transparent; }}
                 QTabWidget#BreakGeneratorTabs > QTabBar::tab {{ background: {p.BG_HOVER}; color: {p.TEXT_MUTED}; border: none; border-radius: 12px; padding: 5px 9px; margin-right: 3px; font-weight: 400; }}

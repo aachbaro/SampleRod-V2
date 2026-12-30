@@ -75,6 +75,8 @@ class RoundedPushButton(QPushButton):
             if hover:
                 fill = p.BG_HOVER
                 radius = 5 if self.surface == "handle" else radius
+        elif self.surface == "primary" and self.isEnabled():
+            fill = "#efc940" if hover else "#f8d96e"
         elif active:
             fill = "#f4f4f4" if dark else "#181818"
         elif hover:
