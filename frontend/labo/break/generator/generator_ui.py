@@ -12,7 +12,10 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QApplication,
+    QButtonGroup,
     QCheckBox,
+    QSizePolicy,
     QComboBox,
     QDoubleSpinBox,
     QFrame,
@@ -34,7 +37,7 @@ from backend.services.drum_analysis_service import (
     DEFAULT_PATTERN_TAIL_MODE,
 )
 from frontend.styles import theme
-from frontend.ui import icon_qss_url
+from frontend.ui import icon_qss_url, FlowLayout
 
 from .generator_constants import (
     DEFAULT_PITCH_SEQUENCE,
@@ -54,6 +57,7 @@ from .generator_constants import (
     SNARE_STRETCH_CURVE_OPTIONS,
 )
 from .knob_widget import KnobWidget
+from .generated_waveform import GeneratedWaveformPreview
 
 _MOTIF_STEP_ORDER: tuple = (None, "kick", "snare", "hat", "ghost", "silence")
 _MOTIF_STEP_SHORT: dict = {None: "·", "kick": "K", "snare": "S", "hat": "H", "ghost": "G", "silence": "–"}
@@ -78,6 +82,8 @@ class BreakGeneratorUIBuilder:
 
     def __init__(self, widget):
         self.widget = widget
+        app = QApplication.instance()
+        self.integrated = bool(app and app.property("samplerod_integrated_da"))
 
     def _build_ui(self) -> None:
         self.widget.setObjectName("BreakGeneratorRoot")
@@ -103,6 +109,8 @@ class BreakGeneratorUIBuilder:
 
         self.widget.title_label = QLabel("Generateur de break")
         self.widget.title_label.setObjectName("BreakSectionTitle")
+        if self.integrated:
+            self.widget.title_label.hide()
         title_col.addWidget(self.widget.title_label)
 
         actions = QHBoxLayout()
@@ -111,6 +119,8 @@ class BreakGeneratorUIBuilder:
 
         self.widget.generate_button = QPushButton("Generer")
         self.widget.generate_button.setObjectName("BreakGeneratorAction")
+        if self.integrated:
+            self.widget.generate_button.setProperty("primaryAction", True)
         self.widget.preview_button = QPushButton("▶  Preview")
         self.widget.preview_button.setObjectName("BreakGeneratorAction")
         self.widget.render_button = QPushButton("Rendre artefact")
@@ -120,11 +130,16 @@ class BreakGeneratorUIBuilder:
         actions.addWidget(self.widget.preview_button)
         actions.addWidget(self.widget.render_button)
 
-        header.addLayout(title_col, 1)
-        header.addLayout(actions, 0)
+        if self.integrated:
+            header.addLayout(actions, 0)
+            header.addStretch(1)
+            self.widget.title_label.setParent(self.widget.container)
+        else:
+            header.addLayout(title_col, 1)
+            header.addLayout(actions, 0)
 
         self.widget.controls_frame = QWidget()
-        controls_row = QHBoxLayout(self.widget.controls_frame)
+        controls_row = FlowLayout(self.widget.controls_frame, margin=0, h_spacing=6, v_spacing=5) if self.integrated else QHBoxLayout(self.widget.controls_frame)
         controls_row.setContentsMargins(0, 0, 0, 0)
         controls_row.setSpacing(6)
 
@@ -167,22 +182,43 @@ class BreakGeneratorUIBuilder:
         ):
             ui_widget.setMaximumWidth(110)
 
-        controls_row.addWidget(_lbl("Moteur"))
-        controls_row.addWidget(self.widget.mode_combo)
-        controls_row.addWidget(_lbl("Profil"))
-        controls_row.addWidget(self.widget.profile_combo)
-        controls_row.addWidget(_lbl("Fill"))
-        controls_row.addWidget(self.widget.fill_style_combo)
-        controls_row.addWidget(_lbl("Bars"))
-        controls_row.addWidget(self.widget.bars_spin)
-        controls_row.addWidget(_lbl("BPM"))
-        controls_row.addWidget(self.widget.target_bpm_spin)
-        controls_row.addWidget(_lbl("Seed :"))
-        controls_row.addWidget(self.widget.seed_value)
-        controls_row.addStretch()
-
+        if self.integrated:
+            # Keep the actual combo boxes as the authoritative values/signals;
+            # visible checkable chips mirror them without a second data model.
+            self.widget.mode_chips = self._choice_chips(self.widget.mode_combo)
+            self.widget.profile_chips = self._choice_chips(self.widget.profile_combo)
+            for label, control in (("Moteur", self.widget.mode_chips),
+                                   ("Profil", self.widget.profile_chips),
+                                   ("Fill", self.widget.fill_style_combo),
+                                   ("Mesures", self.widget.bars_spin),
+                                   ("BPM", self.widget.target_bpm_spin),
+                                   ("Seed", self.widget.seed_value)):
+                controls_row.addWidget(self._field(label, control))
+        else:
+            controls_row.addWidget(_lbl("Moteur"))
+            controls_row.addWidget(self.widget.mode_combo)
+            controls_row.addWidget(_lbl("Profil"))
+            controls_row.addWidget(self.widget.profile_combo)
+            controls_row.addWidget(_lbl("Fill"))
+            controls_row.addWidget(self.widget.fill_style_combo)
+            controls_row.addWidget(_lbl("Bars"))
+            controls_row.addWidget(self.widget.bars_spin)
+            controls_row.addWidget(_lbl("BPM"))
+            controls_row.addWidget(self.widget.target_bpm_spin)
+            controls_row.addWidget(_lbl("Seed :"))
+            controls_row.addWidget(self.widget.seed_value)
+            controls_row.addStretch()
         self.widget.tab_widget = QTabWidget()
         self.widget.tab_widget.setObjectName("BreakGeneratorTabs")
+        if self.integrated:
+            self.widget.tab_widget.setDocumentMode(True)
+            self.widget.tab_widget.tabBar().setDrawBase(False)
+            self.widget.tab_widget.tabBar().setUsesScrollButtons(True)
+            bar = self.widget.tab_widget.tabBar()
+            bar.setElideMode(Qt.TextElideMode.ElideRight)
+            bar.setExpanding(True)
+            bar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            bar.setMinimumWidth(290)
 
         def _fl(text: str) -> QLabel:
             lbl = QLabel(text)
@@ -227,7 +263,7 @@ class BreakGeneratorUIBuilder:
         self.widget.ghost_gate_slider = self._build_knob(0)
 
         _ghost_row = QWidget()
-        _grl = QHBoxLayout(_ghost_row)
+        _grl = self._row_layout(_ghost_row, 6)
         _grl.setContentsMargins(0, 4, 0, 0)
         _grl.setSpacing(6)
         _grl.addWidget(self.widget.synth_ghost_check)
@@ -235,10 +271,9 @@ class BreakGeneratorUIBuilder:
             ("Vel min", self.widget.ghost_vel_min_spin), ("Vel max", self.widget.ghost_vel_max_spin),
             ("Pitch min", self.widget.ghost_pitch_min_spin), ("Pitch max", self.widget.ghost_pitch_max_spin),
         ]:
-            _grl.addWidget(_fl(_lbl_txt))
-            _grl.addWidget(_spin)
+            self._add_field(_grl, _lbl_txt, _spin)
         _grl.addWidget(self._build_knob_cell("Gate", self.widget.ghost_gate_slider))
-        _grl.addStretch()
+        self._finish_row(_grl)
         _gtl.addWidget(_ghost_row)
         _gtl.addStretch()
         self.widget.tab_widget.addTab(_groove_tab, "Groove")
@@ -272,7 +307,7 @@ class BreakGeneratorUIBuilder:
         ]))
 
         _row2_w = QWidget()
-        _row2_l = QHBoxLayout(_row2_w)
+        _row2_l = self._row_layout(_row2_w, 3)
         _row2_l.setContentsMargins(0, 0, 0, 0)
         _row2_l.setSpacing(2)
         for _lbl, _knob in [
@@ -292,7 +327,7 @@ class BreakGeneratorUIBuilder:
         _ccl.addWidget(_curve_lbl_w)
         _ccl.addWidget(self.widget.snare_stretch_curve_combo)
         _row2_l.addWidget(_curve_cell)
-        _row2_l.addStretch()
+        self._finish_row(_row2_l)
         _vtl.addWidget(_row2_w)
         _vtl.addStretch()
         self.widget.tab_widget.addTab(_var_tab, "Variations")
@@ -335,43 +370,40 @@ class BreakGeneratorUIBuilder:
         self.widget.pitch_amount_slider = self._build_knob(0)
 
         _pr1 = QWidget()
-        _pr1l = QHBoxLayout(_pr1)
+        _pr1l = self._row_layout(_pr1, 6)
         _pr1l.setContentsMargins(0, 0, 0, 0)
         _pr1l.setSpacing(8)
         for _lbl_txt, _widget in [
             ("Mode", self.widget.pitch_mode_combo), ("Scope", self.widget.pitch_scope_combo),
             ("Scale", self.widget.pitch_scale_combo), ("Root", self.widget.pitch_root_combo),
         ]:
-            _pr1l.addWidget(_fl(_lbl_txt))
-            _pr1l.addWidget(_widget)
+            self._add_field(_pr1l, _lbl_txt, _widget)
         _pr1l.addWidget(self._build_knob_cell("Amount", self.widget.pitch_amount_slider))
-        _pr1l.addStretch()
+        self._finish_row(_pr1l)
         _ptl.addWidget(_pr1)
 
         _pr2 = QWidget()
-        _pr2l = QHBoxLayout(_pr2)
+        _pr2l = self._row_layout(_pr2, 6)
         _pr2l.setContentsMargins(0, 0, 0, 0)
         _pr2l.setSpacing(8)
         for _lbl_txt, _widget in [
             ("Range min", self.widget.pitch_range_min_spin), ("Range max", self.widget.pitch_range_max_spin),
             ("Rate", self.widget.pitch_rate_combo),
         ]:
-            _pr2l.addWidget(_fl(_lbl_txt))
-            _pr2l.addWidget(_widget)
-        _pr2l.addStretch()
+            self._add_field(_pr2l, _lbl_txt, _widget)
+        self._finish_row(_pr2l)
         _ptl.addWidget(_pr2)
 
         _pr3 = QWidget()
-        _pr3l = QHBoxLayout(_pr3)
+        _pr3l = self._row_layout(_pr3, 6)
         _pr3l.setContentsMargins(0, 0, 0, 0)
         _pr3l.setSpacing(8)
         for _lbl_txt, _widget in [
             ("Curve", self.widget.pitch_curve_combo),
             ("Curve min", self.widget.pitch_curve_min_spin), ("Curve max", self.widget.pitch_curve_max_spin),
         ]:
-            _pr3l.addWidget(_fl(_lbl_txt))
-            _pr3l.addWidget(_widget)
-        _pr3l.addStretch()
+            self._add_field(_pr3l, _lbl_txt, _widget)
+        self._finish_row(_pr3l)
         _ptl.addWidget(_pr3)
 
         _pr4 = QWidget()
@@ -404,7 +436,7 @@ class BreakGeneratorUIBuilder:
         self.widget.sequence_role_lock_check.setChecked(True)
 
         _render_row = QWidget()
-        _rrl = QHBoxLayout(_render_row)
+        _rrl = self._row_layout(_render_row, 8)
         _rrl.setContentsMargins(0, 0, 0, 0)
         _rrl.setSpacing(12)
         _rrl.addWidget(self._build_knob_cell("Gate", self.widget.gate_slider))
@@ -413,20 +445,29 @@ class BreakGeneratorUIBuilder:
         _tail_block.setSpacing(6)
         _tail_block.addWidget(_fl("Tail"))
         _tail_block.addWidget(self.widget.tail_mode_combo)
-        _rrl.addLayout(_tail_block)
+        if self.integrated:
+            tail_widget = QWidget(); tail_widget.setLayout(_tail_block); _rrl.addWidget(tail_widget)
+        else:
+            _rrl.addLayout(_tail_block)
         _seq_block = QHBoxLayout()
         _seq_block.setSpacing(6)
         _seq_block.addWidget(_fl("Seq. max"))
         _seq_block.addWidget(self.widget.sequence_max_len_spin)
-        _rrl.addLayout(_seq_block)
+        if self.integrated:
+            seq_widget = QWidget(); seq_widget.setLayout(_seq_block); _rrl.addWidget(seq_widget)
+        else:
+            _rrl.addLayout(_seq_block)
         _rrl.addWidget(self.widget.sequence_role_lock_check)
-        _rrl.addStretch()
+        self._finish_row(_rrl)
         _rtl.addWidget(_render_row)
         _rtl.addStretch()
         self.widget.tab_widget.addTab(_render_tab, "Rendu")
 
         self._build_motifs_tab()
 
+        if self.integrated:
+            for i in range(self.widget.tab_widget.count()):
+                self.widget.tab_widget.tabBar().setTabToolTip(i, self.widget.tab_widget.tabText(i))
         self.widget.pattern_frame = QFrame()
         self.widget.pattern_frame.setObjectName("BreakGeneratorSection")
         pattern_layout = QVBoxLayout(self.widget.pattern_frame)
@@ -483,13 +524,67 @@ class BreakGeneratorUIBuilder:
 
         layout.addLayout(header)
         layout.addWidget(self.widget.controls_frame)
-        layout.addWidget(self.widget.tab_widget)
-        layout.addWidget(self.widget.pattern_frame)
+        if self.integrated:
+            self.widget.rendered_waveform = GeneratedWaveformPreview()
+            self.widget.waveform_button = QPushButton("Actualiser la forme d’onde")
+            self.widget.waveform_button.setObjectName("BreakGeneratorAction")
+            self.widget.waveform_button.setToolTip("Rendu silencieux : ni lecture ni artefact")
+            wave_row = QHBoxLayout()
+            wave_title = QLabel("Forme d’onde du break")
+            wave_title.setObjectName("BreakSectionTitle")
+            wave_row.addWidget(wave_title); wave_row.addStretch()
+            wave_row.addWidget(self.widget.waveform_button)
+            pattern_layout.addLayout(wave_row)
+            pattern_layout.addWidget(self.widget.rendered_waveform)
+            layout.addWidget(self.widget.pattern_frame)
+            layout.addWidget(self.widget.tab_widget)
+        else:
+            layout.addWidget(self.widget.tab_widget)
+            layout.addWidget(self.widget.pattern_frame)
 
         root.addWidget(self.widget.container)
         self._apply_styles()
         self.widget._refresh_actions()
         self.widget._populate_pattern_table(None)
+
+    @staticmethod
+    def _field(label, control):
+        box = QWidget(); layout = QVBoxLayout(box)
+        layout.setContentsMargins(0,0,0,0); layout.setSpacing(2)
+        title = QLabel(label); title.setObjectName("BreakGeneratorFieldLabel")
+        layout.addWidget(title); layout.addWidget(control)
+        return box
+
+    def _choice_chips(self, combo):
+        box = QWidget(); row = QHBoxLayout(box)
+        row.setContentsMargins(0,0,0,0); row.setSpacing(3)
+        group = QButtonGroup(box); group.setExclusive(True)
+        buttons = []
+        for index in range(combo.count()):
+            button = QPushButton(combo.itemText(index))
+            button.setObjectName("BreakChoiceChip"); button.setCheckable(True)
+            button.setToolTip(combo.itemText(index)); group.addButton(button,index)
+            button.clicked.connect(lambda _checked=False, i=index: combo.setCurrentIndex(i))
+            row.addWidget(button); buttons.append(button)
+        combo.currentIndexChanged.connect(lambda i: group.button(i).setChecked(True) if group.button(i) else None)
+        if group.button(combo.currentIndex()): group.button(combo.currentIndex()).setChecked(True)
+        combo.setParent(box); combo.hide()
+        box.buttons = buttons
+        return box
+
+    def _row_layout(self, parent, spacing):
+        return FlowLayout(parent, margin=0, h_spacing=spacing, v_spacing=4) if self.integrated else QHBoxLayout(parent)
+
+    def _add_field(self, layout, label, control):
+        if self.integrated:
+            layout.addWidget(self._field(label, control))
+        else:
+            text = QLabel(label); text.setObjectName("BreakGeneratorFieldLabel")
+            layout.addWidget(text); layout.addWidget(control)
+
+    @staticmethod
+    def _finish_row(layout):
+        if isinstance(layout, QHBoxLayout): layout.addStretch()
 
     def _build_motifs_tab(self) -> None:
         w = self.widget
@@ -640,12 +735,12 @@ class BreakGeneratorUIBuilder:
     def _build_knob_row(self, items: list[tuple[str, KnobWidget]]) -> QWidget:
         row = QWidget()
         row.setObjectName("KnobRow")
-        h = QHBoxLayout(row)
+        h = self._row_layout(row, 2)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(2)
         for label, knob in items:
             h.addWidget(self._build_knob_cell(label, knob))
-        h.addStretch()
+        self._finish_row(h)
         return row
 
     def _build_section(self, title: str) -> QFrame:
@@ -940,6 +1035,10 @@ class BreakGeneratorUIBuilder:
                 background: {p.BG_HOVER};
                 color: {p.TEXT};
             }}
+            QPushButton#BreakChoiceChip {{ background: {p.BG_CARD}; color: {p.TEXT};
+                border: 1px solid {p.BORDER}; border-radius: 12px; padding: 4px 8px; font-size: 11px; }}
+            QPushButton#BreakChoiceChip:checked {{ background: {p.TEXT}; color: {p.BG_CARD}; border-color: {p.TEXT}; }}
+            QPushButton#BreakGeneratorAction[primaryAction="true"]:enabled {{ background: #f8d96e; color: #141414; border: 0; border-radius: 12px; }}
             QPushButton#MotifStepButton {{
                 background: {p.BG_MEDIUM};
                 color: {p.TEXT_MUTED};
@@ -964,3 +1063,14 @@ class BreakGeneratorUIBuilder:
             }}
             """
         )
+
+        if self.integrated:
+            self.widget.setStyleSheet(self.widget.styleSheet() + f"""
+                QFrame#BreakGeneratorFrame, QFrame#BreakGeneratorSection {{ background: transparent; border: none; }}
+                QPushButton#BreakGeneratorAction {{ background: {p.BG_CARD}; border-radius: 12px; padding: 4px 8px; font-weight: 400; }}
+                QComboBox#BreakGeneratorCombo, QSpinBox#BreakGeneratorSpin, QDoubleSpinBox#BreakGeneratorSpin {{ border-radius: 11px; }}
+                QTabWidget#BreakGeneratorTabs::pane {{ border: none; background: transparent; }}
+                QTabWidget#BreakGeneratorTabs > QTabBar::tab {{ background: {p.BG_HOVER}; color: {p.TEXT_MUTED}; border: none; border-radius: 12px; padding: 5px 9px; margin-right: 3px; font-weight: 400; }}
+                QTabWidget#BreakGeneratorTabs > QTabBar::tab:selected {{ background: {p.TEXT}; color: {p.BG_CARD}; border: none; }}
+                QLabel#BreakSectionTitle {{ font-weight: 500; }}
+            """)

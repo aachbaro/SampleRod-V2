@@ -1,0 +1,127 @@
+"""Integrated Break generator retains real controls and renders actual synthetic PCM."""
+from pathlib import Path
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+class IntegratedGeneratorVisual(unittest.TestCase):
+    def test_native_generator(self):
+        with tempfile.TemporaryDirectory(prefix="samplerod-generator-visual-") as temp:
+            env = dict(os.environ, PYTHONPATH=str(REPO), QT_QPA_PLATFORM="offscreen", SDL_AUDIODRIVER="dummy",
+                       APPDATA=temp, LOCALAPPDATA=temp, HOME=temp, USERPROFILE=temp,
+                       TEMP=temp, TMP=temp, SAMPLEROD_GENERATOR_TEST_ROOT=temp)
+            result = subprocess.run([sys.executable, "-u", __file__, "--child"], cwd=temp, env=env,
+                                    capture_output=True, text=True, timeout=150)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("Generator visual passed", result.stdout)
+
+
+def child():
+    import importlib
+    from types import SimpleNamespace
+    from PySide6.QtCore import QSettings, Qt
+    import PySide6.QtCore as QtCore
+    from PySide6.QtGui import QFont, QFontDatabase
+    from PySide6.QtWidgets import QApplication, QScrollArea, QWidget, QVBoxLayout
+    from PySide6.QtTest import QTest
+    import numpy as np
+    import soundfile as sf
+    root = Path(os.environ["SAMPLEROD_GENERATOR_TEST_ROOT"]).resolve()
+    assert root == Path.cwd() and root.name.startswith("samplerod-generator-visual-")
+    class IsolatedSettings(QSettings):
+        def __init__(self,*args,**kwargs): super().__init__(str(root / "profile.ini"), QSettings.Format.IniFormat)
+    QtCore.QSettings = IsolatedSettings
+    app = QApplication([]); app.setProperty("samplerod_integrated_da", True)
+    from frontend.styles import theme
+    from frontend.workspace import mosaic_fonts_rc  # noqa: F401
+    font_id = QFontDatabase.addApplicationFont(":/samplerod/mosaic/SpaceGrotesk.ttf")
+    family = QFontDatabase.applicationFontFamilies(font_id)[0]
+    app.setFont(QFont(family,10)); theme.manager.refresh_palette(); theme.manager.set_theme("light"); theme.manager.apply()
+    from backend.services.drum_analysis_service import DrumAnalysisResult, DrumSlice, DrumAnalysisService
+    from prototypes.drum_detector.analyzer import TransientHit
+    panel_cls = importlib.import_module("frontend.labo.break.generator.generator_widget").BreakGeneratorPanel
+    path = root / "synthetic-test-pulses.wav"
+    # Four short synthetic impulses: no external recordings or protected music.
+    sr = 22050; audio = np.zeros(sr, dtype=np.float32)
+    hits = []
+    for i, (start,label,freq) in enumerate(((0.,"kick",70),(.125,"closed_hat",2400),(.25,"snare",190),(.375,"closed_hat",3100)),1):
+        length = .08; t = np.arange(int(sr*length))/sr
+        y = (.5*np.exp(-t*45)*np.sin(2*np.pi*freq*t)).astype(np.float32)
+        off=int(sr*start); audio[off:off+len(y)] = y
+        hits.append(TransientHit(i,start,start+length,label,.9,-2.,.8,.1,.1))
+    sf.write(path,audio,sr)
+    slices = tuple(DrumSlice(h.index,h.start_s,h.end_s,h.label,.9,"","" ) for h in hits)
+    analysis = DrumAnalysisResult(str(path),"test","test","test",1.,1.,sr,140.,1.,1.,len(hits),1.,(),slices,
+                                  SimpleNamespace(transient_hits=tuple(hits), hit_sequences=()))
+    # Player dummy intentionally raises if the silent waveform operation attempts playback.
+    class Player:
+        current_sample_path = ""; is_playing = False; is_paused = False; current_sample_id = None
+        def clear_audio(self,*_,**__): raise AssertionError("Unexpected playback stop")
+        def play(self,*_,**__): raise AssertionError("Unexpected playback")
+    ctx = SimpleNamespace(audio_player=Player()); service = DrumAnalysisService(ctx)
+    panel = panel_cls(ctx,service); host = QWidget(); host.setObjectName("GeneratorVisualFixture"); host.setStyleSheet("QWidget#GeneratorVisualFixture { background: #ffffff; }"); layout = QVBoxLayout(host)
+    scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(panel); layout.addWidget(scroll)
+    host.resize(640,750); host.show(); QTest.qWait(50)
+    try:
+        assert len(panel.mode_chips.buttons) == panel.mode_combo.count() == 2
+        assert len(panel.profile_chips.buttons) == panel.profile_combo.count() == 3
+        panel.mode_chips.buttons[1].click(); assert panel.mode_combo.currentData() == "hybrid"
+        panel.mode_combo.setCurrentIndex(0); assert panel.mode_chips.buttons[0].isChecked()
+        panel.profile_chips.buttons[0].click(); assert panel.profile_combo.currentData() == "safe"
+        panel.profile_combo.setCurrentIndex(1); assert panel.profile_chips.buttons[1].isChecked()
+        assert [panel.tab_widget.tabText(i) for i in range(panel.tab_widget.count())] == ["Groove","Variations","Pitch","Rendu","Motifs"]
+        # Every pre-existing generation/render control stays alive and wired.
+        for name in ("synth_ghost_check","ghost_gate_slider","snare_stretch_curve_combo","pitch_sequence_input","tail_mode_combo","motif_add_button","render_button"):
+            assert getattr(panel,name,None) is not None, name
+        artifacts=[]; panel.artifactCreated.connect(artifacts.append)
+        diagnostics=[]; panel.statusChanged.connect(diagnostics.append)
+        panel.set_analysis_result(analysis); panel.generate_button.click()
+        for _ in range(500):
+            QTest.qWait(30)
+            if panel.rendered_waveform._peaks is not None: break
+        assert panel._generated_pattern is not None, diagnostics
+        assert panel.rendered_waveform._peaks is not None, diagnostics
+        assert len(panel.rendered_waveform._peaks[0]) > 50
+        assert max(panel.rendered_waveform._peaks[1]) > .02
+        assert panel.rendered_waveform.duration > 0
+        assert not artifacts, "Silent waveform created an artifact"
+        assert not panel._active_preview_path, "Silent waveform started playback"
+        assert panel._preview_temp_path and Path(panel._preview_temp_path).resolve().is_relative_to(root)
+        cached = panel._preview_temp_path
+        panel.waveform_button.click(); assert panel._preview_temp_path == cached
+        for width in (360, 460, 640, 920):
+            host.resize(width,750); QTest.qWait(50)
+            assert host.width() <= width
+            for i in range(panel.tab_widget.count()):
+                panel.tab_widget.setCurrentIndex(i); QTest.qWait(20)
+                assert panel.tab_widget.currentWidget().isVisible()
+        host.resize(640,900); panel.tab_widget.setCurrentIndex(1); QTest.qWait(100)
+        capture = os.environ.get("SAMPLEROD_GENERATOR_CAPTURE")
+        if capture:
+            host.grab().save(capture)
+            panel.tab_widget.setCurrentIndex(3); QTest.qWait(50)
+            host.grab().save(str(Path(capture).with_name(Path(capture).stem+"-render.png")))
+            theme.manager.set_theme("dark"); host.setStyleSheet("QWidget#GeneratorVisualFixture { background: #232428; }"); QTest.qWait(70)
+            host.grab().save(str(Path(capture).with_name(Path(capture).stem+"-dark.png")))
+        # Stale callbacks for a prior analysis of this same path cannot resurrect it.
+        old = panel._generated_pattern
+        panel.set_analysis_result(analysis)
+        from backend.services.drum_analysis_service import DrumGeneratedPatternResult
+        service.patternGenerated.emit(DrumGeneratedPatternResult(str(path),140.,False,old))
+        assert panel._generated_pattern is None
+        assert panel.rendered_waveform._peaks is None
+        print("Generator visual passed")
+    finally:
+        service.shutdown(); panel._preview_refresh_timer.stop(); host.close(); QTest.qWait(50)
+
+
+if __name__ == "__main__":
+    if "--child" in sys.argv:
+        child()
+    else:
+        unittest.main()

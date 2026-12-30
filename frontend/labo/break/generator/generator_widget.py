@@ -74,6 +74,9 @@ class BreakGeneratorPanel(QWidget):
         self._generation_busy = False
         self._render_busy = False
         self._render_request_mode: str | None = None
+        self._requested_generation_seed: int | None = None
+        self._visual_render_signature = None
+        self._render_requested_signature = None
         self._preview_signature: tuple[Any, ...] | None = None
         self._preview_temp_path = ""
         self._preview_duration_s = 0.0
@@ -138,6 +141,8 @@ class BreakGeneratorPanel(QWidget):
         self.generate_button.clicked.connect(self._generate_pattern)
         self.preview_button.clicked.connect(self._preview_pattern)
         self.render_button.clicked.connect(self._render_pattern_artifact)
+        if hasattr(self, "waveform_button"):
+            self.waveform_button.clicked.connect(self._render_generated_waveform)
 
         generation_controls = (
             self.mode_combo,
@@ -298,7 +303,30 @@ class BreakGeneratorPanel(QWidget):
         self.pattern._on_pattern_generation_started(source_path)
 
     def _on_pattern_generated(self, payload: DrumGeneratedPatternResult) -> None:
-        self.pattern._on_pattern_generated(payload)
+        accepted = self.pattern._on_pattern_generated(payload)
+        if accepted and hasattr(self, "rendered_waveform"):
+            self._render_generated_waveform()
+
+    def _render_generated_waveform(self):
+        """Use the real background rendering service, never start playback or emit an artifact."""
+        import os
+        if not hasattr(self, "rendered_waveform") or self._analysis_result is None or self._generated_pattern is None or self._pattern_dirty or self._render_busy or self._generation_busy:
+            return
+        signature = self._current_preview_signature()
+        if signature and signature == self._preview_signature and os.path.isfile(self._preview_temp_path):
+            self.rendered_waveform.set_audio_path(self._preview_temp_path)
+            return
+        self._visual_render_signature = signature
+        self._render_requested_signature = signature
+        self._render_request_mode = "waveform"
+        self.rendered_waveform.clear("Calcul de la forme d’onde…")
+        self._service.render_break_pattern(
+            self._analysis_result, self._generated_pattern,
+            target_bpm=float(self.target_bpm_spin.value()),
+            gate=max(.05, self.gate_slider.value() / 100.0),
+            mono_choke=bool(self.mono_choke_check.isChecked()),
+            tail_mode=str(self.tail_mode_combo.currentData() or DEFAULT_PATTERN_TAIL_MODE),
+        )
 
     def _on_pattern_generation_failed(self, source_path: str, message: str) -> None:
         self.pattern._on_pattern_generation_failed(source_path, message)
@@ -377,6 +405,8 @@ class BreakGeneratorPanel(QWidget):
 
     def _apply_styles(self) -> None:
         self.ui._apply_styles()
+        if self.ui.integrated:
+            self.pattern._refresh_pattern_visual_state(self._generated_pattern)
 
     # ---- Motif management -----------------------------------------------
 

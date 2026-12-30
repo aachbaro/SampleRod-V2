@@ -37,6 +37,7 @@ class BreakGeneratorExportController:
         self.widget._live_bpm_timer.stop()
         self.widget._live_bpm_pending = False
         self.widget._render_request_mode = "artifact"
+        self.widget._render_requested_signature = self.widget._current_preview_signature()
         self.widget._service.render_break_pattern(
             self.widget._analysis_result,
             self.widget._generated_pattern,
@@ -68,6 +69,7 @@ class BreakGeneratorExportController:
         self.widget._live_bpm_pending = False
         self.widget._artifact_range = (int(start_step), int(end_step))
         self.widget._render_request_mode = "artifact_range"
+        self.widget._render_requested_signature = self.widget._current_preview_signature()
         self.widget._service.render_break_pattern(
             self.widget._analysis_result,
             self.widget._generated_pattern,
@@ -125,22 +127,41 @@ class BreakGeneratorExportController:
         self.widget.statusChanged.emit(f"Artefact genere: {display_name}")
 
     def _on_pattern_render_started(self, source_path: str) -> None:
-        if not self.widget._matches_path(source_path):
+        if not self.widget._matches_path(source_path) or self.widget._render_request_mode is None:
             return
         self.widget._render_busy = True
         self.widget._refresh_actions()
         self.widget.statusChanged.emit("Preparation du rendu du break...")
 
     def _on_pattern_rendered(self, payload) -> None:
-        if not self.widget._matches_path(payload.source_path):
+        if not self.widget._matches_path(payload.source_path) or self.widget._render_request_mode is None:
             return
+        signature = self.widget._render_requested_signature
+        if signature is None or int(getattr(payload, "seed", 0) or 0) != signature[1] or abs(float(payload.target_bpm) - signature[4]) > .0001:
+            return
+        self.widget._render_requested_signature = None
         self.widget._render_busy = False
-        self.widget._preview_signature = self.widget._current_preview_signature()
-        self.widget._preview_temp_path = payload.temp_path
-        self.widget._preview_duration_s = float(payload.duration_s or 0.0)
+        current = signature == self.widget._current_preview_signature() and not self.widget._pattern_dirty
+        if self.widget._render_request_mode == "waveform" and (self.widget._pattern_dirty or self.widget._visual_render_signature != self.widget._current_preview_signature()):
+            self.widget._render_request_mode = None
+            self.widget._visual_render_signature = None
+            self.widget.rendered_waveform.clear("Réglages modifiés : actualisez la forme d’onde.")
+            self.widget._refresh_actions()
+            self.widget._resume_pending_live_bpm()
+            return
+        if current:
+            self.widget._preview_signature = signature
+            self.widget._preview_temp_path = payload.temp_path
+            self.widget._preview_duration_s = float(payload.duration_s or 0.0)
         self.widget._refresh_actions()
 
-        if self.widget._render_request_mode == "preview":
+        waveform = getattr(self.widget, "rendered_waveform", None)
+        if waveform is not None and current:
+            waveform.set_audio_path(payload.temp_path)
+        if self.widget._render_request_mode == "waveform":
+            self.widget._visual_render_signature = None
+            self.widget.statusChanged.emit("Forme d’onde du break prête.")
+        elif self.widget._render_request_mode == "preview":
             message = self.widget._start_requested_preview(
                 payload.temp_path,
                 float(payload.duration_s or 0.0),
@@ -177,10 +198,14 @@ class BreakGeneratorExportController:
         self.widget._resume_pending_live_bpm()
 
     def _on_pattern_render_failed(self, source_path: str, message: str) -> None:
-        if source_path and not self.widget._matches_path(source_path):
+        if (source_path and not self.widget._matches_path(source_path)) or self.widget._render_request_mode is None:
             return
+        if self.widget._render_request_mode == "waveform":
+            self.widget._visual_render_signature = None
+            self.widget.rendered_waveform.clear("Rendu indisponible : réessayez.")
         self.widget._render_busy = False
         self.widget._render_request_mode = None
+        self.widget._render_requested_signature = None
         self.widget._preview_request = None
         self.widget._artifact_range = None
         self.widget._live_bpm_pending = False

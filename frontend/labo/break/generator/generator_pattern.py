@@ -25,6 +25,8 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
 )
 
+from frontend.styles import theme
+
 from .generator_constants import (
     GENERATOR_MODE_CLASSIC,
     GENERATOR_MODE_HYBRID,
@@ -117,6 +119,9 @@ class BreakGeneratorPatternController:
         self.widget._generation_busy = False
         self.widget._render_busy = False
         self.widget._render_request_mode = None
+        self.widget._requested_generation_seed = None
+        self.widget._visual_render_signature = None
+        self.widget._render_requested_signature = None
         self.widget._pattern_step_anchors.clear()
         self.widget._pattern_locked_steps.clear()
         self.widget._pattern_loop_range = None
@@ -139,12 +144,14 @@ class BreakGeneratorPatternController:
         if self.widget._analysis_result is None:
             self.widget.statusChanged.emit("Analyse les hits avant de generer un break.")
             return
-        if self.widget._generation_busy:
+        if self.widget._generation_busy or (self.widget._render_busy and hasattr(self.widget, "rendered_waveform")):
             return
         target_step_count = max(16, int(self.widget.bars_spin.value()) * 16)
+        params = self._pattern_params_payload()
+        self.widget._requested_generation_seed = int(params["seed"])
         self.widget._service.create_break_pattern(
             self.widget._analysis_result,
-            self._pattern_params_payload(),
+            params,
             target_bpm=float(self.widget.target_bpm_spin.value()),
             use_hybrid=str(self.widget.mode_combo.currentData() or GENERATOR_MODE_CLASSIC)
             == GENERATOR_MODE_HYBRID,
@@ -269,15 +276,22 @@ class BreakGeneratorPatternController:
         self._refresh_actions()
 
     def _on_pattern_generation_started(self, source_path: str) -> None:
-        if not self._matches_path(source_path):
+        if not self._matches_path(source_path) or self.widget._requested_generation_seed is None:
             return
         self.widget._generation_busy = True
         self._refresh_actions()
         self.widget.statusChanged.emit("Generation du pattern en cours...")
 
-    def _on_pattern_generated(self, payload) -> None:
+    def _on_pattern_generated(self, payload) -> bool:
         if not self._matches_path(payload.source_path):
-            return
+            return False
+        # The service is shared and may finish an earlier request for the
+        # same path after marker/slice analysis was replaced. Match the seed
+        # of this document’s actual generation request, not just its path.
+        if getattr(self.widget, "_requested_generation_seed", None) != int(getattr(payload.pattern, "seed", 0) or 0):
+            return False
+        self.widget._requested_generation_seed = None
+        self.widget._clear_preview_cache(stop_if_playing=False)
         previous_pattern = self.widget._generated_pattern
         merged_pattern = self._merge_locked_generated_steps(payload.pattern, previous_pattern)
         self.widget._generation_busy = False
@@ -294,11 +308,13 @@ class BreakGeneratorPatternController:
         self.widget.statusChanged.emit(
             f"Pattern genere: {event_count} evenement(s) sur {bars} bar(s)."
         )
+        return True
 
     def _on_pattern_generation_failed(self, source_path: str, message: str) -> None:
         if source_path and not self._matches_path(source_path):
             return
         self.widget._generation_busy = False
+        self.widget._requested_generation_seed = None
         self._refresh_actions()
         self.widget.statusChanged.emit(f"Generation impossible: {message}")
 
@@ -416,11 +432,13 @@ class BreakGeneratorPatternController:
         )
         has_pattern = self.widget._generated_pattern is not None
         can_use_pattern = has_pattern and not self.widget._pattern_dirty and not self.widget._render_busy
-        self.widget.generate_button.setEnabled(has_analysis and not self.widget._generation_busy)
+        self.widget.generate_button.setEnabled(has_analysis and not self.widget._generation_busy and not (self.widget._render_busy and hasattr(self.widget, "rendered_waveform")))
         self.widget.preview_button.setEnabled(
             (can_use_pattern and not self.widget._generation_busy) or self.widget._is_preview_playing()
         )
         self.widget.render_button.setEnabled(can_use_pattern and not self.widget._generation_busy)
+        if hasattr(self.widget, "waveform_button"):
+            self.widget.waveform_button.setEnabled(can_use_pattern and not self.widget._generation_busy)
 
     def _active_pattern_anchors(self, *, step_count: int | None = None) -> dict[int, str]:
         if step_count is None:
@@ -911,13 +929,17 @@ class BreakGeneratorPatternController:
             step = steps[column] if column < len(steps) else None
             item = table.item(_PATTERN_ROW_EVENT, column)
             if item is not None:
-                if step is not None:
-                    color_hex = STEP_COLORS.get(str(getattr(step, "label", "") or ""))
+                color_hex = STEP_COLORS.get(str(getattr(step, "label", "") or ""))
+                app = QApplication.instance()
+                if app is not None and app.property("samplerod_integrated_da"):
+                    # Qt interprets eight-digit QColor as ARGB, not CSS RGBA.
+                    # Solid darker class colors with white labels are legible
+                    # in both themes and preserve the existing hit identity.
+                    background = QColor(color_hex).darker(125) if color_hex else QColor(theme.manager.p.BG_MEDIUM)
+                    foreground = QColor("#ffffff") if color_hex else QColor(theme.manager.p.TEXT_MUTED)
+                else:
                     background = QColor(f"{color_hex}33") if color_hex else QColor("#1a1e25")
                     foreground = QColor(color_hex) if color_hex else QColor("#d6d9de")
-                else:
-                    background = QColor("#1a1e25")
-                    foreground = QColor("#d6d9de")
                 if loop_range is not None and loop_range[0] <= step_index <= loop_range[1]:
                     background = self._blend_color(background, QColor("#1e5b72"), 0.35)
                 item.setBackground(background)

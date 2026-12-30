@@ -14,7 +14,7 @@ import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QWidget, QApplication
 
 from frontend.styles import theme
 
@@ -115,6 +115,8 @@ class KnobWidget(QWidget):
         rect = QRectF(cx - r, cy - r, d, d)
 
         p = theme.manager.p
+        app = QApplication.instance()
+        color = p.ACCENT if app and app.property("samplerod_integrated_da") else p.INFO
 
         pen_track = QPen(
             QColor(p.BORDER_LIGHT), self._ARC_W,
@@ -127,7 +129,7 @@ class KnobWidget(QWidget):
         filled_span = int(normalized * self._SPAN)
         if filled_span > 0:
             pen_fill = QPen(
-                QColor(p.INFO), self._ARC_W,
+                QColor(color), self._ARC_W,
                 Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
             )
             painter.setPen(pen_fill)
@@ -139,7 +141,7 @@ class KnobWidget(QWidget):
         ix = cx + dot_radius * math.cos(angle_rad)
         iy = cy - dot_radius * math.sin(angle_rad)
 
-        dot_color = QColor(p.INFO) if normalized > 0.001 else QColor(p.TEXT_MUTED)
+        dot_color = QColor(color) if normalized > 0.001 else QColor(p.TEXT_MUTED)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(dot_color)
         painter.drawEllipse(QPointF(ix, iy), self._DOT_R, self._DOT_R)

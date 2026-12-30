@@ -92,6 +92,7 @@ class BreakGeneratorPlaybackController:
             return
 
         self.widget._render_request_mode = "preview"
+        self.widget._render_requested_signature = self.widget._current_preview_signature()
         self.widget._service.render_break_pattern(
             self.widget._analysis_result,
             self.widget._generated_pattern,
@@ -145,6 +146,7 @@ class BreakGeneratorPlaybackController:
             self.widget._active_preview_request or {"kind": "full"}
         )
         self.widget._render_request_mode = "preview"
+        self.widget._render_requested_signature = self.widget._current_preview_signature()
         self.widget._service.render_break_pattern(
             self.widget._analysis_result,
             self.widget._generated_pattern,
@@ -534,3 +536,6 @@ class BreakGeneratorPlaybackController:
         self.widget._preview_temp_path = ""
         self.widget._preview_duration_s = 0.0
         self.widget._preview_request = None
+        waveform = getattr(self.widget, "rendered_waveform", None)
+        if waveform is not None:
+            waveform.clear()
