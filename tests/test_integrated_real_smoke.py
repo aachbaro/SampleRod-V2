@@ -222,9 +222,9 @@ def child():
             assert not win.record_widget.isVisible()
             ws.recorder_button.click()
             assert win.record_widget.isVisible() and win.record_widget.poll_timer.isActive()
-            for width in (1024,1440):
+            for width, height in ((840,560),(1024,680),(1280,720),(1440,820),(1920,1080)):
                 win.showNormal()
-                win.resize(width, 820)
+                win.resize(width, height)
                 ws.mosaic.finish_motion()
                 QTest.qWait(150)
                 sizes = ws.splitter.sizes()
@@ -235,7 +235,22 @@ def child():
                 controls = [win.modular_button, win.theme_button, ws.recorder_button, ws.settings_button]
                 assert all(button.isVisible() for button in controls)
                 assert all(not a.geometry().intersects(b.geometry()) for i,a in enumerate(controls) for b in controls[i+1:])
-                print("geometry", width, sizes, flush=True)
+                print("geometry", width, height, sizes, flush=True)
+            win.resize(1440, 820)
+            for reserve_width in (280, 360, 480, 600):
+                ws.splitter.setSizes([reserve_width, 1440 - reserve_width - 190, 180])
+                for mode_index in range(ws.reserve_pane.mode_tabs.count()):
+                    ws.reserve_pane.mode_tabs.setCurrentIndex(mode_index)
+                    QTest.qWait(120)
+                    pane = ws.reserve_pane
+                    assert pane.search_input.isVisible() and pane.filters_menu_btn.isVisible()
+                    assert not pane.search_input.geometry().intersects(pane.filters_menu_btn.geometry())
+                    assert pane.filters_menu_btn.geometry().right() <= pane.filters_row.width()
+                    assert pane.mode_tabs.currentWidget().width() > 0
+                    print("reserve geometry", reserve_width, mode_index, pane.width(), flush=True)
+            ws.splitter.setSizes([360,870,180])
+            ws.reserve_pane.mode_tabs.setCurrentWidget(ws.reserve_pane.history_widget)
+            QTest.qWait(120)
             capture = os.environ.get("SAMPLEROD_REAL_SMOKE_CAPTURE")
             if capture:
                 assert win.grab().save(capture), capture
