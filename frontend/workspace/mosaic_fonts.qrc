@@ -1,0 +1,6 @@
+<RCC>
+  <qresource prefix="/samplerod/mosaic">
+    <file alias="SpaceGrotesk.ttf">../../tools/ui_lab/fonts/SpaceGrotesk.ttf</file>
+    <file alias="SpaceGrotesk-OFL.txt">../../tools/ui_lab/fonts/SpaceGrotesk-OFL.txt</file>
+  </qresource>
+</RCC>

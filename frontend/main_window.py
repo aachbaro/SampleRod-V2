@@ -47,9 +47,10 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QGroupBox,
+    QMenu,
 )
-from PySide6.QtCore import Qt, QSettings
-from PySide6.QtGui import QShortcut, QKeySequence
+from PySide6.QtCore import Qt, QSettings, QPoint
+from PySide6.QtGui import QShortcut, QKeySequence, QFont, QFontDatabase
 import json
 import logging
 logger = logging.getLogger("main_window")
@@ -69,6 +70,7 @@ from frontend.modular import (
 from backend.services.directory_service import DirectoryService
 
 from backend.models.AppContext import AppContext
+from frontend.workspace.workspace_mode import MODE_KEY, MODE_LABELS, MODES, remember_mode, startup_mode
 
 class MainWindow(QMainWindow):
     def __init__(self, app_context: AppContext):
@@ -79,6 +81,13 @@ class MainWindow(QMainWindow):
         self.activity_service = ActivityService(self.app_context, self)
         self.lab_artifact_store = ensure_lab_artifact_store(self.app_context, self)
         self._settings_tab_index = 0
+        self._mode_settings = QSettings("SampleRod", "Main")
+        self._startup_mode = startup_mode(self._mode_settings)
+        self._mosaic_workspace = None
+        self._mosaic_failed = False
+        self._preferences_dialog = None
+        self._exit_started = False
+        self._configure_workspace_da()
 
         # Atelier modulaire (nouvelle UI, ouverte a la demande, non destructif)
         self._window_manager: WindowManager | None = None
@@ -90,6 +99,28 @@ class MainWindow(QMainWindow):
         self._init_shortcuts()
         theme.manager.apply()
         theme.manager.themeChanged.connect(self._on_theme_changed)
+
+    def _configure_workspace_da(self):
+        app = QApplication.instance()
+        self._original_da_property = app.property("samplerod_integrated_da") if app else None
+        self._original_app_font = QFont(app.font()) if app else None
+        if app is None:
+            return
+        app.setProperty("samplerod_integrated_da", self._startup_mode == "mosaic")
+        if self._startup_mode != "mosaic":
+            return
+        try:
+            from frontend.workspace import mosaic_fonts_rc  # noqa: F401
+            family = "Space Grotesk"
+            if family not in QFontDatabase.families():
+                font_id = QFontDatabase.addApplicationFont(":/samplerod/mosaic/SpaceGrotesk.ttf")
+                families = QFontDatabase.applicationFontFamilies(font_id)
+                if families:
+                    family = families[0]
+            if family in QFontDatabase.families():
+                app.setFont(QFont(family, 11))
+        except (ImportError, RuntimeError):
+            logger.info("Font Atelier unavailable; keeping system font")
 
     def _setup_window(self):
         """Configure la fenÃªtre principale"""
@@ -150,6 +181,11 @@ class MainWindow(QMainWindow):
         self.tab_widget.addTab(self._settings_host, "ParamÃ¨tres")
 
         self._settings_tab_index = self.tab_widget.count() - 1
+        self._settings_tab_title = self.tab_widget.tabText(self._settings_tab_index)
+        if self._startup_mode == "mosaic":
+            self.tab_widget.setTabVisible(self._settings_tab_index, False)
+        self.tab_widget.currentChanged.connect(self._on_main_tab_changed)
+        self._atelier_host.loadingFailed.connect(self._on_atelier_load_failed)
 
         # Tooltips rapides sur toute l'application (UI icone-only)
         app = QApplication.instance()
@@ -164,10 +200,10 @@ class MainWindow(QMainWindow):
 
         self.modular_button = IconButton(
             "app-window",
-            tooltip="Basculer vers l'atelier modulaire",
+            tooltip="Changer de mode d’atelier (au prochain lancement)",
             size="s",
         )
-        self.modular_button.clicked.connect(self._enter_modular_mode)
+        self.modular_button.clicked.connect(self._show_workspace_mode_menu)
         _corner_layout.addWidget(self.modular_button)
 
         self.theme_button = IconButton("sun", tooltip="Basculer dark / light mode", size="s")
@@ -212,6 +248,17 @@ class MainWindow(QMainWindow):
         self.app_context.notifications.notificationAdded.connect(self._increment_badge)
 
     def _create_atelier_widget(self):
+        if self._startup_mode == "mosaic":
+            if self._mosaic_failed:
+                raise RuntimeError("Relance SampleRod en mode classique.")
+            from frontend.workspace.mosaic_workspace import MosaicWorkspace
+            self._mosaic_workspace = MosaicWorkspace(self.directory_service, self.app_context)
+            self._mosaic_workspace.settingsRequested.connect(self._show_preferences)
+            self._mosaic_workspace.recorderRequested.connect(lambda: self.record_widget.recall_to_screen(self))
+            self.atelier_widget = self._mosaic_workspace
+            if self.tab_widget.currentWidget() is not self._atelier_host:
+                self._mosaic_workspace.suspend()
+            return self.atelier_widget
         from frontend.workspace.atelier_widget import AtelierWidget
 
         self.atelier_widget = AtelierWidget(
@@ -231,6 +278,83 @@ class MainWindow(QMainWindow):
 
         self.settings_panel = SettingsPanelWidget(self.app_context)
         return self.settings_panel
+
+    def _on_main_tab_changed(self, _index):
+        # The workspace remains alive. Do not cancel jobs when showing captures.
+        if self._mosaic_workspace is None:
+            return
+        if self.tab_widget.currentWidget() is self._atelier_host:
+            self._mosaic_workspace.resume()
+        else:
+            self._mosaic_workspace.suspend()
+
+    def _on_atelier_load_failed(self, _message):
+        if self._startup_mode == "mosaic" and not self._mosaic_failed:
+            self._mosaic_failed = True
+            # Never instantiate a second set of real audio tools after a
+            # partially failed constructor. The user can retry on next launch.
+            remember_mode(self._mode_settings, "classic")
+            self.app_context.notifications.notify(
+                "Atelier intégré indisponible",
+                "L’atelier classique sera utilisé au prochain démarrage. Aucun fichier audio n’a été modifié par ce choix.",
+            )
+
+    def _show_workspace_mode_menu(self):
+        menu = QMenu(self)
+        self._workspace_menu = menu
+        selected = self._mode_settings.value(MODE_KEY, self._startup_mode, type=str)
+        for mode in MODES:
+            action = menu.addAction(MODE_LABELS[mode] + " · au prochain démarrage")
+            action.setCheckable(True)
+            action.setChecked(mode == selected)
+            action.triggered.connect(lambda _checked=False, m=mode: self._choose_workspace_mode(m))
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(self.modular_button.mapToGlobal(QPoint(0, self.modular_button.height())))
+
+    def _choose_workspace_mode(self, mode):
+        remember_mode(self._mode_settings, mode)
+        self.app_context.notifications.notify(
+            "Mode d’atelier",
+            f"{MODE_LABELS[mode]} au prochain démarrage. La session en cours reste ouverte.",
+        )
+
+    def _show_preferences(self):
+        if self._preferences_dialog is not None:
+            self._preferences_dialog.show()
+            self._preferences_dialog.raise_()
+            self._preferences_dialog.activateWindow()
+            return
+        from frontend.settings_gui.preferences_dialog import PreferencesDialog
+        index = self.tab_widget.indexOf(self._settings_host)
+        if index >= 0:
+            self.tab_widget.removeTab(index)
+        self._settings_tab_index = -1
+        try:
+            dialog = PreferencesDialog(self._settings_host, self)
+        except Exception:
+            self._restore_settings_host(self._settings_host)
+            logger.exception("Ouverture des préférences impossible")
+            return
+        self._preferences_dialog = dialog
+        dialog.finished.connect(self._preferences_closed)
+        dialog.show()
+
+    def _restore_settings_host(self, host):
+        if self.tab_widget.indexOf(host) < 0:
+            self._settings_tab_index = self.tab_widget.addTab(host, self._settings_tab_title)
+        else:
+            self._settings_tab_index = self.tab_widget.indexOf(host)
+        self.tab_widget.setTabVisible(self._settings_tab_index, self._startup_mode != "mosaic")
+
+    def _preferences_closed(self, *_):
+        dialog = self._preferences_dialog
+        if dialog is None:
+            return
+        host = dialog.release_host()
+        self._preferences_dialog = None
+        if host is not None:
+            self._restore_settings_host(host)
+        dialog.deleteLater()
 
     _MODULAR_MODE_KEY = "modular_ui_mode"
     _MODULAR_SESSION_KEY = "modular_session_v1"
@@ -291,6 +415,8 @@ class MainWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
         QSettings("SampleRod", "Main").setValue(self._MODULAR_MODE_KEY, "classic")
+        self._startup_mode = "classic"
+        remember_mode(self._mode_settings, "classic")
 
     def _quit_app(self):
         """Fermer l'orchestrateur ferme l'application, avec nettoyage complet.
@@ -321,9 +447,7 @@ class MainWindow(QMainWindow):
         Appelee par app.py a la place de show() : si le dernier mode etait
         modulaire, on ouvre l'atelier sans jamais afficher la fenetre classique.
         """
-        mode = QSettings("SampleRod", "Main").value(
-            self._MODULAR_MODE_KEY, "classic", type=str
-        )
+        mode = self._startup_mode
         if mode == "modular":
             try:
                 self._enter_modular_mode()
@@ -389,6 +513,12 @@ class MainWindow(QMainWindow):
 
     def _apply_window_stylesheet(self):
         p = theme.manager.p
+        tabs_style = ""
+        if self._startup_mode == "mosaic":
+            bg = "#111111" if not theme.manager.is_dark() else "#e4e9ef"
+            fg = "#ffffff" if not theme.manager.is_dark() else "#111111"
+            tabs_style = f"""QTabWidget#MainTabWidget > QTabBar::tab {{ background: {p.BG_CARD}; color: {p.TEXT}; border: 1px solid {p.BORDER}; border-radius: 13px; padding: 5px 13px; margin: 3px 4px; }}
+                QTabWidget#MainTabWidget > QTabBar::tab:selected {{ background: {bg}; color: {fg}; border-color: {bg}; }}"""
         self.setStyleSheet(f"""
             QMainWindow#MainWindow {{
                 background-color: {p.BG_DARK};
@@ -400,6 +530,7 @@ class MainWindow(QMainWindow):
                 border: none;
                 background-color: {p.BG_DARK};
             }}
+            {tabs_style}
         """)
 
     def _update_theme_button_icon(self):
@@ -421,7 +552,17 @@ class MainWindow(QMainWindow):
 
     def _exit_procedure(self):
         """Actions de nettoyage avant fermeture"""
+        if self._exit_started:
+            return
+        self._exit_started = True
         logger.info("Fermeture de l'application proprement...")
+        if self._preferences_dialog is not None:
+            self._preferences_dialog.close()
+        if self._mosaic_workspace is not None:
+            try:
+                self._mosaic_workspace.shutdown()
+            except Exception:
+                logger.exception("MosaicWorkspace: arrêt impossible")
         try:
             self.activity_tray.shutdown()
         except Exception:
@@ -431,6 +572,10 @@ class MainWindow(QMainWindow):
         except Exception:
             logger.exception("ActivityService: shutdown impossible")
         self.app_context.shutdown()
+        app = QApplication.instance()
+        if app is not None:
+            app.setProperty("samplerod_integrated_da", self._original_da_property)
+            if self._original_app_font is not None: app.setFont(self._original_app_font)
         # TODO: autres nettoyages (sauvegarde, etc.)
 
     def _increment_badge(self):

@@ -18,8 +18,9 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtWidgets import QToolButton
+from PySide6.QtCore import QSize, Qt, QRectF, QRect
+from PySide6.QtGui import QPainter, QColor, QPen, QIcon
+from PySide6.QtWidgets import QToolButton, QApplication
 
 from frontend.styles import theme
 
@@ -62,6 +63,7 @@ class IconButton(QToolButton):
         self._refresh_icon()
         self._apply_style()
         theme.manager.themeChanged.connect(self._on_theme_changed)
+        self.toggled.connect(self._on_integrated_toggle)
 
     # -- API publique -------------------------------------------------------
     def set_icon_name(self, icon_name: str) -> None:
@@ -74,7 +76,50 @@ class IconButton(QToolButton):
         self._refresh_icon()
 
     # -- Interne ------------------------------------------------------------
+    @staticmethod
+    def _integrated_da() -> bool:
+        app = QApplication.instance()
+        return bool(app is not None and app.property("samplerod_integrated_da"))
+
+    def _on_integrated_toggle(self, *_):
+        if self._integrated_da():
+            self._refresh_icon()
+            self.update()
+
+    def _integrated_colors(self):
+        p = theme.manager.p
+        if not self.isEnabled():
+            return p.BG_CARD, p.BORDER, p.TEXT_MUTED
+        if self._variant == "primary":
+            return ("#efc940" if self.underMouse() or self.isDown() else "#f8d96e"), None, "#111111"
+        if self.isChecked():
+            return ("#32765d" if self.underMouse() or self.isDown() else "#388267"), None, "#ffffff"
+        if self.underMouse() or self.isDown():
+            return p.BG_HOVER, None, p.TEXT
+        return p.BG_CARD, p.BORDER if theme.manager.is_dark() else "#111111", p.TEXT
+
+    def paintEvent(self, event):  # noqa: N802
+        if not self._integrated_da():
+            return super().paintEvent(event)
+        # Vector circle only; Qt still owns all click, focus and tooltip logic.
+        fill, border, _ink = self._integrated_colors()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(QPen(QColor(border), 1.0) if border else Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(fill))
+        inset = .5 if border else 0
+        painter.drawEllipse(QRectF(inset, inset, self.width()-2*inset, self.height()-2*inset))
+        icon_size = self.iconSize()
+        dest = QRect((self.width()-icon_size.width())//2, (self.height()-icon_size.height())//2,
+                     icon_size.width(), icon_size.height())
+        self.icon().paint(painter, dest, Qt.AlignmentFlag.AlignCenter,
+                          QIcon.Mode.Normal if self.isEnabled() else QIcon.Mode.Disabled,
+                          QIcon.State.On if self.isChecked() else QIcon.State.Off)
+        painter.end()
+
     def _icon_color(self) -> str:
+        if self._integrated_da():
+            return self._integrated_colors()[2]
         p = theme.manager.p
         if self._variant == "primary":
             # Sur fond accent : couleur contrastee (fond sombre du theme).

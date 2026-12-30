@@ -1,0 +1,231 @@
+"""Production widget smoke in a fresh subprocess with an isolated user profile."""
+from pathlib import Path
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+class IntegratedRealSmoke(unittest.TestCase):
+    def test_isolated_mainwindow(self):
+        with tempfile.TemporaryDirectory(prefix="samplerod-real-smoke-") as tmp:
+            root = Path(tmp)
+            env = dict(os.environ, PYTHONPATH=str(REPO), QT_QPA_PLATFORM="offscreen",
+                       SDL_AUDIODRIVER="dummy", REMOTE_CONTROL_ENABLED="0",
+                       SAMPLEROD_DISABLE_UPDATE="1", SAMPLEROD_WORKSPACE_MODE="mosaic",
+                       APPDATA=tmp, LOCALAPPDATA=tmp, HOME=tmp, USERPROFILE=tmp,
+                       TEMP=tmp, TMP=tmp, SAMPLEROD_REAL_SMOKE_ROOT=tmp)
+            result = subprocess.run([sys.executable, "-u", __file__, "--child"],
+                                    cwd=root, env=env, capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace", timeout=180)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("SMOKE PASSED", result.stdout)
+            self.assertNotIn("Traceback (most recent call last)", result.stderr, result.stderr)
+
+
+def child():
+    # This guard runs before ANY imports that may construct a global QSettings
+    # or derive a SQLite file path from cwd. Never use an existing directory.
+    root = Path(os.environ["SAMPLEROD_REAL_SMOKE_ROOT"]).resolve()
+    assert root == Path.cwd() and root.name.startswith("samplerod-real-smoke-")
+    assert not list(root.iterdir()), "Smoke directory must be newly created"
+    from unittest.mock import patch
+    from PySide6.QtCore import QSettings, QObject, Signal, QThread
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtTest import QTest
+    import wave
+    import time
+    import logging
+    import threading
+    QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(root))
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.SystemScope, str(root))
+    # The explicit organization/application constructor on Windows can still
+    # use NativeFormat regardless of setDefaultFormat. Force the test profile.
+    import PySide6.QtCore as QtCore
+    class IsolatedSettings(QSettings):
+        def __init__(self, *args, **kwargs):
+            if len(args) == 2 and all(isinstance(arg, str) for arg in args):
+                super().__init__(QSettings.Format.IniFormat, QSettings.Scope.UserScope, *args, **kwargs)
+            elif not args:
+                super().__init__(QSettings.Format.IniFormat, QSettings.Scope.UserScope, "SampleRod", "Main")
+            else:
+                super().__init__(*args, **kwargs)
+            assert Path(self.fileName()).resolve().is_relative_to(root), self.fileName()
+    QtCore.QSettings = IsolatedSettings
+    qs = IsolatedSettings("SampleRod", "Main")
+    assert Path(qs.fileName()).resolve().is_relative_to(root)
+    qs.setValue("ui/theme", "light")
+    qs.setValue("remote_control/enabled", False)
+    qs.setValue("screenshot/enabled", False)
+    qs.sync()
+    from backend.db import Base, engine
+    assert Path(engine.url.database).resolve().is_relative_to(root)
+    from backend.models import AppContext as context_module
+    from frontend.main_window import MainWindow
+    from frontend.styles import theme
+    from frontend.workspace.workspace_mode import MODE_ENV
+    from frontend.workspace.mosaic_layout import keys
+    from backend.services.stem_separator_service import StemSeparatorService
+    import soundcard
+    import pygame
+    import soundfile as sf
+    import numpy as np
+    from backend.models.sample import Sample
+    from backend.models.SampleLibrary import SampleBank
+    from backend.models import screenshot
+    os.environ[MODE_ENV] = "mosaic"
+    app = QApplication([])
+    app.setQuitOnLastWindowClosed(False)
+    theme.manager.apply()
+    Base.metadata.create_all(engine)
+    library = root / "library"
+    library.mkdir()
+    bin_dir = library / "bin"
+    bin_dir.mkdir()
+    SampleBank(str(library))
+    a, b = [str(library / name) for name in ("silence-a.wav", "silence-b.wav")]
+    for i, path in enumerate((a,b)):
+        data = np.zeros((44100 * 2, 2) if i else (44100 * 2,), dtype=np.float32)
+        # Single short non-musical test transients.
+        data[1000 + i * 500:1200 + i * 500] = .2
+        sf.write(path, data, 44100)
+        Sample(path)
+
+    class Recorder(QObject):
+        recordingStateChanged = Signal(bool)
+        is_recording = False
+        def __init__(self, *args, **kwargs):
+            super().__init__()
+            self.closed = False
+        def poll(self): return []
+        def shutdown(self): self.closed = True
+        def record_button_clicked(self, *args): raise AssertionError("Recording forbidden")
+        def stop(self): raise AssertionError("Recording forbidden")
+
+    def until(predicate, description, ms=10000):
+        deadline = time.monotonic() + ms/1000
+        while time.monotonic() < deadline:
+            QTest.qWait(40)
+            if predicate(): return
+        raise AssertionError(description)
+
+    def unavailable(stem):
+        stem._metadata_loaded = True
+        stem._module = None
+        stem._module_error = "Smoke: external engine disabled"
+
+    baseline = set(threading.enumerate())
+    with patch.object(context_module, "RecorderService", Recorder), \
+         patch.object(soundcard, "all_microphones", return_value=[]), \
+         patch.object(context_module, "RemoteControlService", side_effect=AssertionError("remote forbidden")), \
+         patch.object(StemSeparatorService, "prepare_metadata", unavailable), \
+         patch.object(StemSeparatorService, "enqueue_paths", side_effect=AssertionError("stems forbidden")):
+        ctx = context_module.AppContext()
+        assert ctx.remote_control is None
+        win = MainWindow(ctx)
+        try:
+            win.start()
+            until(lambda: getattr(win, "_mosaic_workspace", None) is not None, "No mosaic")
+            ws = win._mosaic_workspace
+            print("Mosaic ready", flush=True)
+            assert set(keys(ws.mosaic.tree)) == {"waveform"}
+            assert len(ctx.sample_store.get_cached()) == 2
+            ws.reserve_pane.directory_widget.sendToComposerRequested.emit([a,b])
+            wave_mod = ws.modules["waveform"]
+            assert wave_mod._tabs.count() == 2
+            editor = wave_mod._tabs.currentWidget()
+            until(lambda: editor._waveform_ready(), "Waveform not loaded")
+            native_wave = editor._waveform_widget
+            native_wave.add_marker(.25)
+            native_wave.add_marker(.75)
+            editor.create_selection_artifact()
+            until(lambda: bool(ws.artifact_store.all_artifacts()), "Slice did not enter store")
+            assert "artifacts" in ws.modules
+            wave_mod._close_tab(1)
+            assert wave_mod._tabs.count() == 1
+            assert wave_mod.open_file(b)
+            assert wave_mod._tabs.currentWidget() is editor
+            ws.mosaic.remove("waveform")
+            ws.mosaic.finish_motion()
+            assert ws.open_module("waveform") is wave_mod
+            assert wave_mod._tabs.currentWidget() is editor
+            br = ws.open_module("break")
+            assert br is not None and br.open_file(a)
+            assert br._tabs.count() == 1
+            stem = ws.open_module("stems")
+            assert stem is not None and not stem.service.is_available()
+            assert stem.service._thread is None
+            ws.bins_panel.add_bin(str(bin_dir))
+            ws.bins_panel.openInReserveRequested.emit(str(bin_dir))
+            until(lambda: Path(ws.reserve_pane.directory_widget.current_dir).resolve() == bin_dir.resolve(), "Bin route failed")
+            ws.settings_button.click()
+            until(lambda: win._preferences_dialog is not None and win.settings_panel is not None, "No settings popup")
+            assert win._preferences_dialog.isVisible()
+            win._preferences_dialog.close()
+            assert win._preferences_dialog is None
+            win.record_widget.close()
+            assert not win.record_widget.isVisible()
+            ws.recorder_button.click()
+            assert win.record_widget.isVisible() and win.record_widget.poll_timer.isActive()
+            for width in (1024,1440):
+                win.showNormal()
+                win.resize(width, 820)
+                ws.mosaic.finish_motion()
+                QTest.qWait(150)
+                sizes = ws.splitter.sizes()
+                assert all(n > 0 for n in sizes), sizes
+                assert win.width() <= width, (width, win.width())
+                assert ws.mosaic_scroll.viewport().width() > 0
+                print("geometry", width, sizes, flush=True)
+            capture = os.environ.get("SAMPLEROD_REAL_SMOKE_CAPTURE")
+            if capture:
+                assert win.grab().save(capture), capture
+            ws.persist_session()
+        finally:
+            win.close()
+            QTest.qWait(350)
+        assert ctx.recorder.closed
+        assert not ctx.sample_store._integrity_worker.isRunning()
+        assert not ctx.sample_store._scale_analysis._worker.isRunning()
+        assert ctx.stem_separator._thread is None
+        assert not win.record_widget.poll_timer.isActive()
+        for thread in win.findChildren(QThread):
+            assert not thread.isRunning(), f"Running Qt child {thread}"
+        assert not [t for t in threading.enumerate() if t not in baseline and t.is_alive() and not t.daemon]
+        # A fresh service set/window must restore the real module documents
+        # from the saved isolated profile, not just keep the old widgets alive.
+        win.deleteLater()
+        QTest.qWait(100)
+        fresh = context_module.AppContext()
+        second = MainWindow(fresh)
+        try:
+            second.start()
+            until(lambda: getattr(second, "_mosaic_workspace", None) is not None, "No restored mosaic")
+            restored = second._mosaic_workspace
+            assert restored.modules["waveform"]._tabs.count() == 2
+            assert restored.modules["break"]._tabs.count() == 1
+            assert restored.modules["waveform"] is not wave_mod
+            assert restored.modules["waveform"]._tabs.currentWidget() is not editor
+            until(lambda: restored.modules["waveform"]._tabs.currentWidget()._waveform_ready(), "Restore did not load")
+            assert len(fresh.sample_store.get_cached()) == 2
+        finally:
+            second.close()
+            QTest.qWait(150)
+        assert fresh.recorder.closed
+        assert not fresh.sample_store._scale_analysis._worker.isRunning()
+        second.deleteLater()
+        QTest.qWait(100)
+        engine.dispose()
+        pygame.mixer.quit()
+    print("SMOKE PASSED", flush=True)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--child"]:
+        child()
+    else:
+        unittest.main()
