@@ -8,7 +8,7 @@ from PySide6.QtGui import QPainter,QColor,QPen,QPainterPath
 from PySide6.QtWidgets import (QWidget,QFrame,QVBoxLayout,QHBoxLayout,QGridLayout,QLabel,QTabWidget,
     QComboBox,QSpinBox,QDoubleSpinBox,QScrollArea,QDial,QCheckBox,QSizePolicy)
 from smooth import SmoothButton,RoundedFrame
-from hit_marking import HitMarker
+from hit_marking import HitMarker,SHORT,COLORS
 
 def label(text,name=""):
     w=QLabel(text);w.setObjectName(name);return w
@@ -38,7 +38,7 @@ class MiniWave(QWidget):
     def __init__(self,seed=1,color="#388267",dark=False,slices=0,height=32,shape=""):
         super().__init__();self.seed=seed;self.color=color;self.dark=dark;self.slices=slices;self.shape=shape
         self.setMinimumHeight(height);self.setMaximumHeight(height);self.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Fixed)
-        self.selection=-1;self.progress=0
+        self.selection=-1;self.progress=0;self.hit_classes=[];self.flash_index=-1
     def paintEvent(self,e):
         p=QPainter(self);p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r=QRectF(.5,.5,self.width()-1,self.height()-1)
@@ -68,6 +68,20 @@ class MiniWave(QWidget):
                 x=margin+span*i/self.slices;p.setPen(QPen(QColor("#729881"),1));p.drawLine(int(x),3,int(x),self.height()-3)
             if self.selection>=0:
                 x=margin+span*self.selection/self.slices;p.fillRect(QRectF(x,2,span/self.slices,self.height()-4),QColor(255,215,100,95))
+        # The compact badge strip is descriptive only; all category edits
+        # stay in the table. Hide labels if there is not enough room per slice.
+        if self.slices and self.hit_classes and span/self.slices>=30:
+            font=p.font();font.setPixelSize(11);font.setWeight(font.Weight.Medium);p.setFont(font)
+            for i,k in enumerate(self.hit_classes):
+                if not k:continue
+                x=margin+span*i/self.slices+3;code=SHORT[k]
+                width=max(19,p.fontMetrics().horizontalAdvance(code)+9)
+                p.setPen(Qt.PenStyle.NoPen);p.setBrush(QColor(COLORS[k]));p.drawRoundedRect(QRectF(x,3,width,17),8,8)
+                p.setPen(QColor("#ffffff"));p.drawText(QRectF(x,3,width,17),Qt.AlignmentFlag.AlignCenter,code)
+        if self.slices and 0<=self.flash_index<self.slices:
+            x=margin+span*self.flash_index/self.slices
+            p.setPen(QPen(QColor("#f8d96e"),2.4));p.drawLine(int(x),2,int(x),self.height()-3)
+            p.setPen(Qt.PenStyle.NoPen);p.setBrush(QColor("#f8d96e"));p.drawEllipse(QPointF(x+1.5, self.height()-7),3,3)
         if self.progress>0:
             x=margin+span*self.progress;p.setPen(QPen(QColor("#bd4d50"),1.5));p.drawLine(int(x),2,int(x),self.height()-3)
         p.end()
@@ -172,6 +186,8 @@ class BreakDemo(QWidget):
         cut=QWidget();cl=QVBoxLayout(cut);cl.setContentsMargins(2,2,2,2);cl.setSpacing(6)
         self.hit_marker=HitMarker(combo,1,duration_lookup(1),audition);cl.addWidget(self.hit_marker,1)
         self.hit_marker.selectionChanged.connect(self.mark_slice);self.mark_slice(0)
+        self.wave.hit_classes=[0]*8;self.hit_marker.labelChanged.connect(self.mark_class)
+        self.hit_marker.previewed.connect(self.flash_hit);self.hit_marker.previewEnded.connect(lambda:self.flash_hit(-1))
         self.wave.sliceClicked.connect(lambda i:(self.tabs.setCurrentIndex(0),self.hit_marker.select(i,True)))
         tempo=QWidget();tl=QVBoxLayout(tempo);tl.setContentsMargins(2,2,2,2)
         bpm=QDoubleSpinBox();bpm.setRange(40,300);bpm.setValue(170);tl.addLayout(hrow(field("Tempo source",bpm),field("Grille",combo(["1/16","1/8","1/32"])),None))
@@ -215,6 +231,10 @@ class BreakDemo(QWidget):
     def cut_tab_changed(self,index):
         if index==0:QTimer.singleShot(0,self.hit_marker.table.setFocus)
         else:self.hit_marker.stop()
+    def mark_class(self,i,k):
+        self.wave.hit_classes[i]=k;self.wave.update()
+    def flash_hit(self,i):
+        self.wave.flash_index=i;self.wave.update()
     def mark_slice(self,i):
         self.wave.selection=i;self.wave.update()
     def stop_preview(self):

@@ -17,6 +17,7 @@ def button_colors(b):
     checked=b.isCheckable() and b.isChecked()
     active=checked or bool(b.property("opened")==True)
     hover=b.underMouse() or b.isDown()
+    if name=="hitClass":return (str(b.property("hitColor") or "#444444"),None,"#ffffff") if active else ("#eeeeee" if hover else "#ffffff",None,"#555555")
     if name=="sampleTabClose":return ("#d5d9de" if hover else "#f3f3f3",None,"#555555")
     if name=="moduleHandle":return ("#efefef" if hover else "#ffffff",None,"#444444")
     if name=="tileClose" and hover:return "#b94b50",None,"#ffffff"

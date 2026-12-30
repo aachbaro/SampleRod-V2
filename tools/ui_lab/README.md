@@ -52,3 +52,9 @@ Le vrai moteur importe davantage de dépendances : démarrage chaud observé ~2,
 - `--responsive-smoke` vérifie 42 configurations (7 tailles de 800×500 à 2560×1440, six dispositions dont cinq modules en ligne/colonne). `--size 800x500` fixe la taille d'un rendu.
 - Dans Break → Découpage, flèches haut/bas pour sélectionner et écouter le hit suivant/précédent, gauche/droite pour changer le type, A/Z/E/R pour Kick/Snare/Hat/Ghost, Espace pour réécouter, clic sur la waveform ou le bouton de lecture. La classification reste liée au document.
 - `--hits` ouvre directement la démo. Aperçus sonores isolés : transitoires de test originaux, non musicaux, faibles et temporaires, joués uniquement sur action explicite au clavier/souris. Tests et captures silencieux, aucun accès à la banque réelle ; le vrai moteur Break reste déconnecté.
+
+### Catalogue de hits historique
+
+- Les 12 classes et abréviations de SampleRod sont proposées dans les menus déroulants. À partir de 740 px dans le module de marquage, les lettres permettent également un accès direct par ligne ; en dessous, la colonne se masque sans perdre de fonctions.
+- Les slices portent leur abréviation et couleur quand leur largeur le permet ; le début du hit écouté est brièvement surligné. Menu, raccourcis et repères se synchronisent. A/Z/E/R : Kick/Snare/Closed hat/Snare ghost ; les flèches latérales parcourent les 12 types.
+- Le test de responsivité couvre maintenant 49 configurations, dont Break seul à toutes les tailles.

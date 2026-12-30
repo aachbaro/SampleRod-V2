@@ -566,13 +566,16 @@ def smoke_layout(w):
     old_count=w.artifacts.count();demo.render.click();assert w.artifacts.count()==old_count+1
     demo.tabs.setCurrentIndex(0);hits=demo.hit_marker;hits.table.setFocus();QTest.keyClick(hits.table,Qt.Key.Key_Down)
     assert hits.table.currentRow()==1 and hits.last_preview==1 and hits.preview_count==1
-    QTest.keyClick(hits.table,Qt.Key.Key_Z);assert hits.combos[1].currentIndex()==2
-    QTest.keyClick(hits.table,Qt.Key.Key_Right);assert hits.combos[1].currentIndex()==3
-    QTest.keyClick(hits.table,Qt.Key.Key_Left);assert hits.combos[1].currentIndex()==2
-    QTest.keyClick(hits.table,Qt.Key.Key_Space);assert hits.preview_count==2 and hits.last_preview==1
+    QTest.keyClick(hits.table,Qt.Key.Key_Z);assert hits.combos[1].currentIndex()==3 and demo.wave.hit_classes[1]==3
+    QTest.keyClick(hits.table,Qt.Key.Key_Right);assert hits.combos[1].currentIndex()==4
+    QTest.keyClick(hits.table,Qt.Key.Key_Left);assert hits.combos[1].currentIndex()==3
+    QTest.keyClick(hits.table,Qt.Key.Key_Space);assert hits.preview_count==2 and hits.last_preview==1 and demo.wave.flash_index==1
+    QTest.qWait(290);assert demo.wave.flash_index==-1
     QTest.keyClick(hits.table,Qt.Key.Key_A);assert hits.combos[1].currentIndex()==1
-    QTest.keyClick(hits.table,Qt.Key.Key_E);assert hits.combos[1].currentIndex()==3
-    QTest.keyClick(hits.table,Qt.Key.Key_R);assert hits.combos[1].currentIndex()==4
+    QTest.keyClick(hits.table,Qt.Key.Key_E);assert hits.combos[1].currentIndex()==7
+    QTest.keyClick(hits.table,Qt.Key.Key_R);assert hits.combos[1].currentIndex()==4 and hits.class_buttons[1][3].isChecked()
+    hits.class_buttons[1][11].click();assert hits.combos[1].currentIndex()==12 and demo.wave.hit_classes[1]==12
+    QTest.keyClick(hits.table,Qt.Key.Key_R);assert hits.combos[1].currentIndex()==4 and demo.wave.hit_classes[1]==4
     from unittest.mock import patch
     audition=HitAudition(w.sandbox,True)
     with patch("winsound.PlaySound") as play_test:
@@ -651,13 +654,14 @@ def smoke_layout(w):
 
 def smoke_responsive(w):
     """Exercise different window sizes and mosaic trees, including extreme split ratios."""
-    arrangements=[leaf("waveform"),{"axis":"h","ratio":.5,"parts":[leaf("waveform"),leaf("stems")]},
+    arrangements=[leaf("waveform"),leaf("break"),{"axis":"h","ratio":.5,"parts":[leaf("waveform"),leaf("stems")]},
         {"axis":"h","ratio":.5,"parts":[{"axis":"v","ratio":.5,"parts":[leaf("waveform"),leaf("break")]},{"axis":"v","ratio":.5,"parts":[leaf("stems"),leaf("artifacts")]}]},
         {"axis":"h","ratio":.12,"parts":[leaf("waveform"),{"axis":"h","ratio":.88,"parts":[leaf("break"),leaf("stems")]}]}]
     arrangements.append({"axis":"h","ratio":.5,"parts":[{"axis":"h","ratio":.5,"parts":[leaf("waveform"),leaf("stems")]},{"axis":"h","ratio":.5,"parts":[leaf("break"),{"axis":"h","ratio":.5,"parts":[leaf("artifacts"),leaf("compose")]}]}]})
     arrangements.append({"axis":"v","ratio":.5,"parts":[{"axis":"v","ratio":.5,"parts":[leaf("waveform"),leaf("stems")]},{"axis":"v","ratio":.5,"parts":[leaf("break"),{"axis":"v","ratio":.5,"parts":[leaf("artifacts"),leaf("compose")]}]}]})
     dimensions=[(800,500),(900,600),(1024,600),(1280,720),(1440,820),(1920,1080),(2560,1440)]
-    n=0;overflow=0
+    n=0;overflow=0;wide_hits=0;narrow_hits=0
+    w.break_demo.current_doc.tabs.setCurrentIndex(0)
     for tree in arrangements:
         w.mosaic.tree=tree;w.mosaic.build();QApplication.processEvents()
         for width,height in dimensions:
@@ -675,11 +679,17 @@ def smoke_responsive(w):
                     if bar.maximum()>0:
                         overflow+=1;bar.setValue(bar.maximum());assert bar.value()==bar.maximum();bar.setValue(0)
                 assert tile.body.width()>=tile.scroll.viewport().width() or tile.scroll.horizontalScrollBar().maximum()==0
+            if "break" in keys(tree):
+                hs=w.break_demo.current_doc.hit_marker
+                assert hs.table.isColumnHidden(3)==(hs.width()<740),(hs.width(),width,height)
+                if hs.table.isColumnHidden(3):narrow_hits+=1
+                else:wide_hits+=1
             if "waveform" in keys(tree):
                 wave=w.wave.currentWidget();assert wave.play_button.mapTo(wave,QPoint(0,0)).y()>=wave.plot.mapTo(wave,QPoint(0,0)).y()+wave.plot.height(),(width,height,wave.plot.geometry())
             n+=1
             print(f"RESPONSIVE {width}x{height} modules={len(keys(tree))}",flush=True)
-    assert overflow>0
+    assert overflow>0 and wide_hits>0 and narrow_hits>0
+    print(f"HIT_CLASSES_RESPONSIVE_OK wide={wide_hits} narrow={narrow_hits}",flush=True)
     print(f"RESPONSIVE_SMOKE_OK {n} configurations, {overflow} scroll axes",flush=True)
 
 def main():
@@ -715,6 +725,10 @@ def main():
             if args.hits:
                 w.break_demo.current_doc.tabs.setCurrentIndex(0)
                 w.break_demo.current_doc.hit_marker.table.setFocus()
+                if args.screenshot:
+                    hit_demo=w.break_demo.current_doc.hit_marker
+                    for j,k in enumerate((1,7,3,7,2,8,4,0)):hit_demo.combos[j].setCurrentIndex(k)
+                    hit_demo.select(2,False)
             if args.explorer:w.reserve_tabs.setCurrentIndex(1)
             if args.preview_drop:
                 w.mosaic.tiles["waveform"].show_preview("stems","right");QTest.qWait(205)
