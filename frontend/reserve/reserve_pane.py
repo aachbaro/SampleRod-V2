@@ -236,7 +236,7 @@ class ReservePane(QWidget):
 
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
-        compact = self.width() < 720 or self.property("mosaicCompact")
+        compact = self.width() < 720 or bool(self.property("mosaicCompact"))
         self.status_filter.setVisible(not compact)
         self.scale_filter.setVisible(not compact)
         self.results_label.setVisible(not compact)
