@@ -13,7 +13,7 @@ import logging
 import os
 
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QFont, QFontDatabase
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
     QSplitter, QVBoxLayout, QWidget,
@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from frontend.styles import theme
 from frontend.ui.icons import themed_icon
+from frontend.ui.rounded_surfaces import RoundedFrame, RoundedPushButton
 from .mosaic_layout import MODULES, ModuleChip, Mosaic, keys, leaf, validate
 
 logger = logging.getLogger(__name__)
@@ -139,22 +140,15 @@ class MosaicWorkspace(QWidget):
             self.open_module("artifacts")
 
     def _load_workspace_font(self):
-        # The resource is compiled as a Python module, so PyInstaller includes
-        # it automatically (no dependency on the visual-lab directory).
-        try:
-            from . import mosaic_fonts_rc  # noqa: F401
-            font_id = QFontDatabase.addApplicationFont(":/samplerod/mosaic/SpaceGrotesk.ttf")
-            families = QFontDatabase.applicationFontFamilies(font_id)
-            if families:
-                font = QFont(self.font())
-                font.setFamily(families[0])
-                font.setCapitalization(QFont.Capitalization.MixedCase)
-                font.setWeight(QFont.Weight.Normal)
-                font.setPointSizeF(9.0)
-                self.setFont(font)
-                self._workspace_font_family = families[0]
-        except (ImportError, RuntimeError):
-            logger.info("Mosaic workspace font unavailable; using system font")
+        family = theme.integrated_font_family()
+        font = QFont(self.font())
+        font.setFamily(family)
+        font.setCapitalization(QFont.Capitalization.MixedCase)
+        font.setWeight(QFont.Weight.Normal)
+        font.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 100)
+        font.setPointSizeF(10.0)
+        self.setFont(font)
+        self._workspace_font_family = family
 
     def _build_ui(self, reserve_factory, bins_factory):
         if reserve_factory is None:
@@ -176,16 +170,16 @@ class MosaicWorkspace(QWidget):
         root.addWidget(self.splitter, 1)
 
         self.reserve_pane = reserve_factory()
-        reserve_wrapper = QFrame()
+        reserve_wrapper = RoundedFrame()
         reserve_wrapper.setObjectName("MosaicReserve")
         reserve_wrapper.setMinimumWidth(280)
         reserve_layout = QVBoxLayout(reserve_wrapper)
-        reserve_layout.setContentsMargins(3, 3, 3, 3)
+        reserve_layout.setContentsMargins(7, 7, 7, 7)
         self._configure_reserve_width()
         reserve_layout.addWidget(_scroll(self.reserve_pane, name="MosaicReserveScroll"), 1)
         self.splitter.addWidget(reserve_wrapper)
 
-        self.center = QFrame()
+        self.center = RoundedFrame()
         self.center.setObjectName("MosaicCenter")
         self.center.setMinimumWidth(250)
         center_layout = QVBoxLayout(self.center)
@@ -240,7 +234,7 @@ class MosaicWorkspace(QWidget):
         settings_row.setSpacing(4)
         settings_row.setContentsMargins(0, 0, 0, 0)
         settings_row.addStretch()
-        self.recorder_button = QPushButton()
+        self.recorder_button = RoundedPushButton(surface="circle")
         self.recorder_button.setObjectName("MosaicRecorder")
         self.recorder_button.setFixedSize(32, 32)
         self.recorder_button.setIconSize(QSize(18, 18))
@@ -248,7 +242,7 @@ class MosaicWorkspace(QWidget):
         self.recorder_button.setAccessibleName("Retrouver l\u2019enregistreur flottant")
         self.recorder_button.clicked.connect(self.recorderRequested)
         settings_row.addWidget(self.recorder_button)
-        self.settings_button = QPushButton()
+        self.settings_button = RoundedPushButton(surface="circle")
         self.settings_button.setObjectName("MosaicSettings")
         self.settings_button.setFixedSize(32, 32)
         self.settings_button.setIconSize(QSize(18, 18))
@@ -258,7 +252,7 @@ class MosaicWorkspace(QWidget):
         settings_row.addWidget(self.settings_button)
         right_layout.addLayout(settings_row)
 
-        bins_card = QFrame()
+        bins_card = RoundedFrame()
         bins_card.setObjectName("MosaicBins")
         bins_layout = QVBoxLayout(bins_card)
         bins_layout.setContentsMargins(9, 8, 9, 8)
@@ -297,6 +291,12 @@ class MosaicWorkspace(QWidget):
         reserve.search_input.setPlaceholderText("Rechercher...")
         reserve.search_input.setToolTip("Rechercher un nom, un dossier ou un chemin")
         reserve.setProperty("mosaicCompact", True)
+        enable_tree = getattr(reserve.directory_widget, "enable_tree_explorer", None)
+        if callable(enable_tree):
+            enable_tree()
+        enable_index = getattr(reserve.indexed_widget, "enable_compact_index", None)
+        if callable(enable_index):
+            enable_index()
         reserve.status_filter.hide()
         reserve.scale_filter.hide()
         reserve.results_label.hide()
@@ -316,8 +316,12 @@ class MosaicWorkspace(QWidget):
         reserve.mode_tabs.setCurrentWidget(reserve.history_widget)
         tabs = reserve.mode_tabs.tabBar()
         tabs.setUsesScrollButtons(True)
-        tabs.setElideMode(Qt.TextElideMode.ElideNone)
-        tabs.setExpanding(False)
+        tabs.setElideMode(Qt.TextElideMode.ElideRight)
+        for index in range(tabs.count()):
+            tabs.setTabToolTip(index, tabs.tabText(index))
+        tabs.setExpanding(True)
+        tabs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        tabs.setMinimumWidth(244)
 
     def _apply_reserve_styles(self, card, stroke, text):
         reserve = self.reserve_pane
@@ -667,9 +671,9 @@ class MosaicWorkspace(QWidget):
             QWidget {{ font-family: "{font_family}"; }}
             QWidget#MosaicWorkspace {{ background: {background}; }}
             QFrame#MosaicReserve, QFrame#MosaicCenter, QFrame#MosaicBins {{
-                background: {card}; border: 1px solid {stroke}; border-radius: 15px;
+                background: transparent; border: none;
             }}
-            QFrame#MosaicTile {{ background: {card}; border: 1px solid {p.BORDER_LIGHT}; border-radius: 13px; }}
+            QFrame#MosaicTile {{ background: transparent; border: none; }}
             QWidget#MosaicTileContents, QWidget#MosaicRight, QWidget#MosaicPaletteBody,
             QWidget#IntegratedMosaic {{ background: transparent; }}
             QScrollArea#MosaicPaletteScroll > QWidget {{ background: {card}; }}
@@ -679,19 +683,19 @@ class MosaicWorkspace(QWidget):
                 border-radius: 13px; padding: 4px 9px; font-size: 11px; min-height: 18px;
             }}
             QPushButton#MosaicChip[opened="true"] {{
-                color: {inverse}; background: {active}; border: none;
+                color: {inverse}; background: transparent; border: none;
             }}
             QPushButton#MosaicChip:hover {{ border-color: {p.TEXT_MUTED}; }}
             QPushButton#MosaicHandle {{ color: {text}; background: transparent; border: none; padding: 2px 3px; font-size: 11px; }}
             QPushButton#MosaicTileClose, QPushButton#MosaicSettings, QPushButton#MosaicRecorder {{
-                color: {text}; background: {card}; border: 1px solid {stroke}; padding: 0;
+                color: {text}; background: transparent; border: none; padding: 0;
             }}
             QPushButton#MosaicTileClose {{ background: transparent; border: none; font-size: 15px; border-radius: 10px; }}
             QPushButton#MosaicSettings, QPushButton#MosaicRecorder {{ border-radius: 16px; }}
-            QPushButton#MosaicTileClose:hover, QPushButton#MosaicSettings:hover, QPushButton#MosaicRecorder:hover {{ background: {p.BG_HOVER}; }}
-            QFrame#MosaicDropPreview {{ border: 2px solid {p.ACCENT}; border-radius: 9px; background: {p.BG_HOVER}; }}
+            QPushButton#MosaicTileClose:hover, QPushButton#MosaicSettings:hover, QPushButton#MosaicRecorder:hover {{ background: transparent; }}
+            QFrame#MosaicDropPreview {{ border: none; background: transparent; }}
             QLabel#MosaicDropHint {{ color: {text}; font-size: 12px; font-weight: 500; }}
-            QFrame#MosaicEmpty {{ border: 1px dashed {p.BORDER}; border-radius: 10px; }}
+            QFrame#MosaicEmpty {{ border: none; background: transparent; }}
             QScrollArea#MosaicModuleScroll, QScrollArea#MosaicScroll, QScrollArea#MosaicPaletteScroll,
             QScrollArea#MosaicReserveScroll {{ background: transparent; border: none; }}
             QScrollArea#MosaicPaletteScroll QScrollBar:horizontal {{ height: 7px; margin: 3px 0 0 0; }}

@@ -17,8 +17,9 @@
 #   theme.manager.themeChanged.connect(my_restyle_slot)
 # -----------------------------------------------------------------------------
 
-from PySide6.QtCore import QObject, Signal, QSettings
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QObject, Signal, QSettings, QEvent, Qt
+from PySide6.QtGui import QFontDatabase, QColor, QPalette
+from PySide6.QtWidgets import QApplication, QMenu
 
 # ---------------------------------------------------------------------------
 # Palettes
@@ -163,7 +164,10 @@ class ThemeManager(QObject):
         if app:
             css = build_global_qss(self._palette)
             if app.property("samplerod_integrated_da"):
-                css += integrated_controls_qss(self._palette)
+                css += integrated_controls_qss(self._palette) + integrated_menu_qss(self._palette)
+                if not getattr(app, "_samplerod_menu_surface", None):
+                    app._samplerod_menu_surface = _IntegratedMenuSurface(app)
+                    app.installEventFilter(app._samplerod_menu_surface)
             app.setStyleSheet(css)
 
 
@@ -434,6 +438,66 @@ def build_global_qss(p: dict[str, str]) -> str:
     """
 
 
+
+
+def integrated_font_family() -> str:
+    """Use a familiar proportional native face; keep an embedded fallback for headless Qt."""
+    available = QFontDatabase.families()
+    for family in ("Segoe UI", "Arial", "Noto Sans", "DejaVu Sans"):
+        if family in available:
+            return family
+    try:
+        from frontend.workspace import mosaic_fonts_rc  # noqa: F401
+        if "Space Grotesk" not in available:
+            font_id = QFontDatabase.addApplicationFont(":/samplerod/mosaic/SpaceGrotesk.ttf")
+            families = QFontDatabase.applicationFontFamilies(font_id)
+            if families:
+                return families[0]
+        else:
+            return "Space Grotesk"
+    except (ImportError, RuntimeError):
+        pass
+    return QApplication.font().family()
+
+
+def integrated_menu_qss(p):
+    """Top-level menus must never inherit the transparent workspace surface."""
+    return f"""
+        QMenu {{ background-color: {p['BG_CARD']}; color: {p['TEXT']};
+            border: 1px solid {p['BORDER']}; border-radius: 0px; padding: 5px; }}
+        QMenu::item {{ background-color: transparent; color: {p['TEXT']};
+            padding: 6px 22px 6px 12px; margin: 1px 3px; border-radius: 5px; }}
+        QMenu::item:selected {{ background-color: {p['BG_HOVER']}; color: {p['TEXT']}; }}
+        QMenu::item:disabled {{ color: {p['TEXT_MUTED']}; }}
+        QMenu::separator {{ background: {p['BORDER']}; height: 1px; margin: 4px 8px; }}
+    """
+
+
+class _IntegratedMenuSurface(QObject):
+    """Popup-local paint fallback when a parent stylesheet declares QWidget transparent."""
+    def eventFilter(self, watched, event):  # noqa: N802
+        app = QApplication.instance()
+        if app and app.property("samplerod_integrated_da") and isinstance(watched, QMenu):
+            if event.type() in (QEvent.Type.Polish, QEvent.Type.Show):
+                # Popup windows may otherwise be composited with a transparent
+                # backing store even when their QSS background is solid.
+                watched.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
+                palette = watched.palette()
+                palette.setColor(QPalette.ColorRole.Window, QColor(manager.p.BG_CARD))
+                palette.setColor(QPalette.ColorRole.Base, QColor(manager.p.BG_CARD))
+                palette.setColor(QPalette.ColorRole.WindowText, QColor(manager.p.TEXT))
+                watched.setPalette(palette)
+                watched.setAutoFillBackground(True)
+                # On a reused menu replace only our suffix, preserve custom QSS.
+                marker = "/* integrated-menu-surface */"
+                base = watched.styleSheet().split(marker, 1)[0]
+                css = base + marker + integrated_menu_qss(manager.palette)
+                if watched.styleSheet() != css:
+                    watched.setStyleSheet(css)
+                watched.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
+                watched.setAutoFillBackground(True)
+        return False
+
 # ---------------------------------------------------------------------------
 # Singleton global
 # ---------------------------------------------------------------------------
@@ -458,7 +522,7 @@ def integrated_controls_qss(p):
     QComboBox::down-arrow {{ image: {arrow}; width: 14px; height: 14px; }}
     QComboBox QAbstractItemView {{
         background: {p['BG_CARD']}; color: {p['TEXT']}; outline: none;
-        border: 1px solid {p['BORDER']}; border-radius: 8px;
+        border: 1px solid {p['BORDER']}; border-radius: 0px;
         selection-background-color: {p['BG_HOVER']}; selection-color: {p['TEXT']};
         padding: 4px;
     }}

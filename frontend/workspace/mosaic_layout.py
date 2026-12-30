@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor,QDrag,QCursor,QIcon,QPainter,QPixmap
 from PySide6.QtWidgets import QApplication,QWidget,QFrame,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QSplitter,QBoxLayout,QSizePolicy,QGraphicsOpacityEffect,QScrollArea
 
 import math
+from frontend.ui.rounded_surfaces import RoundedFrame, RoundedPushButton
 
 MODULE_MIME="application/x-samplerod-mosaic-module"
 PREVIEW_MS=180
@@ -61,10 +62,10 @@ def insert(tree,target,key,edge):
         return {"axis":axis,"ratio":.5,"parts":parts}
     return {**tree,"parts":[insert(x,target,key,edge) for x in tree["parts"]]}
 
-class ModuleChip(QPushButton):
+class ModuleChip(RoundedPushButton):
     dragFinished=Signal()
     def __init__(self,key,header=False):
-        super().__init__(MODULES[key])
+        super().__init__(MODULES[key], surface="handle" if header else "pill")
         self.key=key;self.press=None
         self.setObjectName("MosaicHandle" if header else "MosaicChip")
         self.setMinimumHeight(26);self.setCursor(Qt.CursorShape.OpenHandCursor)
@@ -93,11 +94,11 @@ class ModuleChip(QPushButton):
     def mouseReleaseEvent(self,event):
         self.press=None;super().mouseReleaseEvent(event)
 
-class Tile(QFrame):
+class Tile(RoundedFrame):
     placed=Signal(str,str,str)
     closed=Signal(str)
     def __init__(self,key,body,area):
-        super().__init__()
+        super().__init__(surface="tile")
         self.key=key;self.area=area;self.body=body
         self.setObjectName("MosaicTile");self.setAcceptDrops(True)
         self.setMinimumSize(255 if key=="waveform" else 205,155)
@@ -112,13 +113,13 @@ class Tile(QFrame):
         add_button=getattr(body, "_add_btn", None)
         if add_button is not None:
             top.addWidget(add_button);add_button.show()
-        close=QPushButton("×");self.close_button=close;close.setObjectName("MosaicTileClose");close.setFixedSize(24,24)
+        close=RoundedPushButton("×",surface="close");self.close_button=close;close.setObjectName("MosaicTileClose");close.setFixedSize(24,24)
         close.setToolTip("Retirer "+MODULES[key]+" de la mosaïque");close.clicked.connect(lambda:self.closed.emit(key));top.addWidget(close)
         layout.addLayout(top)
         self.scroll=QScrollArea();self.scroll.setObjectName("MosaicModuleScroll");self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll.setWidgetResizable(True);self.scroll.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Ignored);self.scroll.setMinimumSize(0,0)
         self.scroll.setWidget(body);layout.addWidget(self.scroll,1)
-        self.overlay=QFrame(self);self.overlay.setObjectName("MosaicDropPreview")
+        self.overlay=RoundedFrame(self,surface="preview");self.overlay.setObjectName("MosaicDropPreview")
         self.overlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents,True)
         self.overlay.setMinimumSize(90,85)
         self.overlay.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Expanding)
@@ -225,10 +226,10 @@ class Tile(QFrame):
         if not key or key==self.key:e.ignore();return
         self.placed.emit(self.key,key,self.edge_at(e.position()));e.acceptProposedAction()
 
-class Empty(QFrame):
+class Empty(RoundedFrame):
     dropped=Signal(str)
     def __init__(self):
-        super().__init__();self.setObjectName("MosaicEmpty");self.setAcceptDrops(True)
+        super().__init__(surface="empty");self.setObjectName("MosaicEmpty");self.setAcceptDrops(True)
         l=QVBoxLayout(self);l.addStretch();self.text=QLabel("Glisser un module ici");self.text.setAlignment(Qt.AlignmentFlag.AlignCenter);l.addWidget(self.text);l.addStretch()
     def dragEnterEvent(self,e):
         key=module_key(e.mimeData())

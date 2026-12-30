@@ -62,8 +62,9 @@ import numpy as np
 import soundfile as sf
 
 from PySide6.QtCore import QMimeData, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QFont, QFontMetrics
+from PySide6.QtGui import QDesktopServices, QFont, QFontMetrics, QPainter
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QFileDialog,
     QHBoxLayout,
@@ -96,6 +97,14 @@ class LaboBin:
     bin_id: str
     label: str
     path: str
+
+
+from frontend.ui.rounded_surfaces import paint_round_surface
+
+
+def _integrated_visual():
+    app = QApplication.instance()
+    return bool(app and app.property("samplerod_integrated_da"))
 
 
 class BinChip(QWidget):
@@ -143,11 +152,26 @@ class BinChip(QWidget):
         # Police posee en code (pas en QSS) : QFontMetrics doit mesurer la
         # vraie police au moment de l'elision, avant tout polish de style.
         font = self.name_label.font()
-        font.setPixelSize(11)
-        font.setWeight(QFont.Weight.DemiBold)
+        font.setPixelSize(13 if _integrated_visual() else 11)
+        font.setWeight(QFont.Weight.Medium if _integrated_visual() else QFont.Weight.DemiBold)
+        if _integrated_visual():
+            font.setFamily(theme.integrated_font_family())
+            font.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 100)
         self.name_label.setFont(font)
 
         layout.addWidget(self.name_label)
+
+    def paintEvent(self, event):  # noqa: N802
+        if not _integrated_visual():
+            return super().paintEvent(event)
+        p = theme.manager.p
+        painter = QPainter(self)
+        paint_round_surface(
+            painter, self.rect(), radius=11,
+            fill=p.BG_HOVER if self._drop_active or self.underMouse() else p.BG_CARD,
+            border=p.ACCENT if self._drop_active else p.BORDER,
+        )
+        painter.end()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -220,6 +244,7 @@ class BinChip(QWidget):
         self.setProperty("dropActive", active)
         self.style().unpolish(self)
         self.style().polish(self)
+        self.update()
 
     def _refresh(self) -> None:
         """Un seul texte : le nom du bin, sur deux lignes max puis elide."""
@@ -283,7 +308,7 @@ class LaboBinsPanel(QWidget):
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(6)
 
-        self.title_label = QLabel("BINS")
+        self.title_label = QLabel("Bins" if _integrated_visual() else "BINS")
         self.title_label.setObjectName("LaboBinsTitle")
 
         self.add_button = IconButton("plus", tooltip="Ajouter un bin a partir d'un dossier", size="s")
@@ -638,6 +663,7 @@ class LaboBinsPanel(QWidget):
 
     def _apply_styles(self) -> None:
         p = theme.manager.p
+        integrated = _integrated_visual()
         self.setStyleSheet(
             f"""
             QWidget#LaboBinsRoot {{
@@ -646,9 +672,9 @@ class LaboBinsPanel(QWidget):
             }}
             QLabel#LaboBinsTitle {{
                 color: {p.TEXT_MUTED};
-                font-size: 10px;
-                font-weight: 700;
-                letter-spacing: 1px;
+                font-size: {13 if integrated else 10}px;
+                font-weight: {500 if integrated else 700};
+                {"" if integrated else "letter-spacing: 1px;"}
             }}
             QLabel#LaboBinsEmpty {{
                 color: {p.TEXT_MUTED};
@@ -677,7 +703,7 @@ class LaboBinsPanel(QWidget):
                 color: {p.TEXT};
                 background: transparent;
             }}
-            """
+            """ + ("QWidget#BinChip, QWidget#BinChip:hover, QWidget#BinChip[dropActive=\"true\"] { background: transparent; border: none; }" if integrated else "")
         )
 
 

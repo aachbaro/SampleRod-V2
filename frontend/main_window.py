@@ -111,15 +111,8 @@ class MainWindow(QMainWindow):
         if self._startup_mode != "mosaic":
             return
         try:
-            from frontend.workspace import mosaic_fonts_rc  # noqa: F401
-            family = "Space Grotesk"
-            if family not in QFontDatabase.families():
-                font_id = QFontDatabase.addApplicationFont(":/samplerod/mosaic/SpaceGrotesk.ttf")
-                families = QFontDatabase.applicationFontFamilies(font_id)
-                if families:
-                    family = families[0]
-            if family in QFontDatabase.families():
-                app.setFont(QFont(family, 11))
+            family = theme.integrated_font_family()
+            app.setFont(QFont(family, 10))
         except (ImportError, RuntimeError):
             logger.info("Font Atelier unavailable; keeping system font")
 

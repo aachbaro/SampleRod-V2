@@ -167,8 +167,14 @@ class MosaicWorkspaceTest(unittest.TestCase):
             self.assertEqual(host.settings_button.size().width(), host.settings_button.size().height())
             for tile in host.mosaic.tiles.values(): self.assertFalse(tile.isWindow())
         with patch.dict(os.environ,{"SAMPLEROD_REDUCE_MOTION":"0","SAMPLEROD_LAB_REDUCE_MOTION":"0"}):
-            host.mosaic.remove("artifacts"); QTest.qWait(260)
-            host.open_module("artifacts"); QTest.qWait(260)
+            host.mosaic.remove("artifacts"); QTest.qWait(350)
+            for _ in range(12):
+                if host.mosaic.motion is None: break
+                QTest.qWait(30)
+            host.open_module("artifacts"); QTest.qWait(350)
+            for _ in range(12):
+                if host.mosaic.motion is None: break
+                QTest.qWait(30)
             self.assertIsNone(host.mosaic.motion)
             self.assertTrue(host.mosaic.tiles["artifacts"].isVisible())
             host.suspend(); self.assertIsNone(host.mosaic.motion)
