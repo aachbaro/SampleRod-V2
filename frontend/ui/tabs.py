@@ -34,7 +34,10 @@ def add_tab_close_button(
     `on_close` est appele sans argument quand on clique la croix ; il doit
     fermer l'onglet concerne (par widget, pas par index, car les index bougent).
     """
-    button = IconButton("x", tooltip=tooltip, size="s")
+    # Explicit ownership is needed by PySide when tabs are added repeatedly:
+    # setTabButton reparents in C++, which alone can leave the Python subclass
+    # without a retained wrapper and crash when Qt lays out the next tab.
+    button = IconButton("x", tooltip=tooltip, size="s", parent=tab_widget.tabBar())
     button.clicked.connect(lambda _=False: on_close())
     tab_widget.tabBar().setTabButton(index, QTabBar.ButtonPosition.RightSide, button)
     return button
