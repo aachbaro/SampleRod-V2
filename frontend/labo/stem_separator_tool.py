@@ -157,6 +157,9 @@ class StemSeparatorToolWidget(QWidget):
         # Onglets : un par fichier source
         self.tabs = QTabWidget()
         self.tabs.setObjectName("StemTabs")
+        if IconButton._integrated_da():
+            self.tabs.setDocumentMode(True)
+            self.tabs.tabBar().setDrawBase(False)
         # Croix custom (IconButton) au lieu du bouton de fermeture par defaut.
         self.tabs.setTabsClosable(False)
         self.tabs.setMovable(True)

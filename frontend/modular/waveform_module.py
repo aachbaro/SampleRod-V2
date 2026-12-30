@@ -126,6 +126,8 @@ class WaveformModule(QWidget):
         if not self._add_btn._integrated_da():
             self._tabs.setCornerWidget(self._add_btn, Qt.Corner.TopRightCorner)
         else:
+            self._tabs.setDocumentMode(True)
+            self._tabs.tabBar().setDrawBase(False)
             self._add_btn.setParent(self)
             self._add_btn.hide()
 
