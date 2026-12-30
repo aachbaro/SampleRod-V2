@@ -61,7 +61,7 @@ from dataclasses import asdict, dataclass
 import numpy as np
 import soundfile as sf
 
-from PySide6.QtCore import QMimeData, Qt, QUrl, Signal
+from PySide6.QtCore import QMimeData, Qt, QUrl, Signal, QSize
 from PySide6.QtGui import QDesktopServices, QFont, QFontMetrics, QPainter
 from PySide6.QtWidgets import (
     QApplication,
@@ -71,6 +71,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMenu,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -81,7 +82,7 @@ from frontend.labo.lab_artifact import build_artifact_filename
 from frontend.labo.artifacts.mutations import (
     ArtifactMutationResult, ArtifactMutationStatus, ensure_artifact_mutations,
 )
-from frontend.ui import IconButton, make_flow_container
+from frontend.ui import IconButton, make_flow_container, themed_icon
 from frontend.right_panel.composer.composer_dnd import has_sample_card, parse_sample_card_mime
 from frontend.styles import theme
 from frontend.dragdrop import DropAcceptance, DropAction, describe_drop, drag_controller
@@ -126,7 +127,13 @@ class BinChip(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setAcceptDrops(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedSize(*self.CHIP_SIZE)
+        self._pill = _integrated_visual()
+        if self._pill:
+            self.setFixedHeight(31)
+            self.setMinimumWidth(80)
+            self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        else:
+            self.setFixedSize(*self.CHIP_SIZE)
         self._build_ui()
         self._refresh()
         self._drop_target_id = f"bin:{self.bin_data.bin_id}:{id(self)}"
@@ -140,14 +147,23 @@ class BinChip(QWidget):
         )
 
     def _build_ui(self) -> None:
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 6, 8, 6)
-        layout.setSpacing(0)
+        layout = QHBoxLayout(self) if self._pill else QVBoxLayout(self)
+        layout.setContentsMargins(10, 4, 10, 4) if self._pill else layout.setContentsMargins(8, 6, 8, 6)
+        layout.setSpacing(7 if self._pill else 0)
+        if self._pill:
+            self.folder_icon = QLabel()
+            self.folder_icon.setFixedSize(16, 16)
+            self.folder_icon.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            self.folder_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            layout.addWidget(self.folder_icon, 0)
 
         self.name_label = QLabel("")
         self.name_label.setObjectName("BinChipLabel")
-        self.name_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.name_label.setWordWrap(True)
+        self.name_label.setAlignment((Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft) if self._pill else Qt.AlignmentFlag.AlignCenter)
+        self.name_label.setWordWrap(not self._pill)
+        if self._pill:
+            self.name_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            self.name_label.setMinimumWidth(0)
         self.name_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         # Police posee en code (pas en QSS) : QFontMetrics doit mesurer la
         # vraie police au moment de l'elision, avant tout polish de style.
@@ -159,17 +175,28 @@ class BinChip(QWidget):
             font.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 100)
         self.name_label.setFont(font)
 
-        layout.addWidget(self.name_label)
+        layout.addWidget(self.name_label, 1 if self._pill else 0)
+        if self._pill:
+            theme.manager.themeChanged.connect(self._refresh_pill_ink)
+            self._refresh_pill_ink()
+
+    def _refresh_pill_ink(self, *_):
+        if not self._pill:
+            return
+        color = "#ffffff" if self._drop_active else theme.manager.p.TEXT
+        self.folder_icon.setPixmap(themed_icon("folder", 16, color).pixmap(QSize(16, 16)))
+        self.name_label.setStyleSheet(f"color: {color}; background: transparent;")
+        self.update()
 
     def paintEvent(self, event):  # noqa: N802
-        if not _integrated_visual():
+        if not self._pill:
             return super().paintEvent(event)
         p = theme.manager.p
         painter = QPainter(self)
         paint_round_surface(
-            painter, self.rect(), radius=11,
-            fill=p.BG_HOVER if self._drop_active or self.underMouse() else p.BG_CARD,
-            border=p.ACCENT if self._drop_active else p.BORDER,
+            painter, self.rect(), radius=self.height() / 2,
+            fill=p.ACCENT if self._drop_active else (p.BG_HOVER if self.underMouse() else p.BG_CARD),
+            border=None if self._drop_active else (p.BORDER if theme.manager.is_dark() else "#262626"),
         )
         painter.end()
 
@@ -244,19 +271,23 @@ class BinChip(QWidget):
         self.setProperty("dropActive", active)
         self.style().unpolish(self)
         self.style().polish(self)
+        if self._pill:
+            self._refresh_pill_ink()
         self.update()
 
     def _refresh(self) -> None:
         """Un seul texte : le nom du bin, sur deux lignes max puis elide."""
-        available = max(24, self.width() - 16)
         metrics = QFontMetrics(self.name_label.font())
-        text = metrics.elidedText(
-            _compact_label(self.bin_data.label),
-            Qt.TextElideMode.ElideRight,
-            available * 2 - 8,  # budget de deux lignes (le label est en wrap)
-        )
+        if self._pill:
+            # One proportional line with the full original label preserved in
+            # the tooltip. Never truncate a name to an arbitrary char count.
+            available = max(12, self.width() - 20 - 16 - 7)
+            text = metrics.elidedText(self.bin_data.label, Qt.TextElideMode.ElideRight, available)
+        else:
+            available = max(24, self.width() - 16)
+            text = metrics.elidedText(_compact_label(self.bin_data.label), Qt.TextElideMode.ElideRight, available * 2 - 8)
         self.name_label.setText(text)
-        tooltip = f"{self.bin_data.label}\n{self.bin_data.path}\nDeposer ici = deplacer"
+        tooltip = f"{self.bin_data.label}\n{self.bin_data.path}\nDéposer un son ici pour le déplacer. Double-clic : ouvrir dans la Réserve."
         self.setToolTip(tooltip)
 
 
@@ -327,7 +358,12 @@ class LaboBinsPanel(QWidget):
 
         self.content = QWidget()
         self.content.setObjectName("LaboBinsContent")
-        self.content_layout = make_flow_container(self.content, margin=0, h_spacing=8, v_spacing=8)
+        if _integrated_visual():
+            self.content_layout = QVBoxLayout(self.content)
+            self.content_layout.setContentsMargins(0, 0, 0, 0)
+            self.content_layout.setSpacing(7)
+        else:
+            self.content_layout = make_flow_container(self.content, margin=0, h_spacing=8, v_spacing=8)
         self.scroll.setWidget(self.content)
 
         # Indice affiche seulement quand il n'y a aucun bin (zero texte sinon).
@@ -444,6 +480,8 @@ class LaboBinsPanel(QWidget):
             chip.moveHereRequested.connect(self._on_move_here_requested)
             self.content_layout.addWidget(chip)
             self._chip_widgets[bin_data.bin_id] = chip
+        if isinstance(self.content_layout, QVBoxLayout):
+            self.content_layout.addStretch(1)
         self.empty_label.setVisible(not self._bins)
 
     def _on_move_here_requested(self, bin_id: str, mime: QMimeData) -> None:
@@ -672,7 +710,7 @@ class LaboBinsPanel(QWidget):
             }}
             QLabel#LaboBinsTitle {{
                 color: {p.TEXT_MUTED};
-                font-size: {13 if integrated else 10}px;
+                font-size: {18 if integrated else 10}px;
                 font-weight: {500 if integrated else 700};
                 {"" if integrated else "letter-spacing: 1px;"}
             }}
