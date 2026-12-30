@@ -11,13 +11,22 @@ REPO = Path(__file__).resolve().parents[1]
 
 class IntegratedRealSmoke(unittest.TestCase):
     def test_isolated_mainwindow(self):
+        self._run_child("mosaic")
+
+    def test_legacy_classic_starts(self):
+        self._run_child("classic")
+
+    def test_legacy_modular_starts(self):
+        self._run_child("modular")
+
+    def _run_child(self, mode):
         with tempfile.TemporaryDirectory(prefix="samplerod-real-smoke-") as tmp:
             root = Path(tmp)
             env = dict(os.environ, PYTHONPATH=str(REPO), QT_QPA_PLATFORM="offscreen",
                        SDL_AUDIODRIVER="dummy", REMOTE_CONTROL_ENABLED="0",
                        SAMPLEROD_DISABLE_UPDATE="1", SAMPLEROD_WORKSPACE_MODE="mosaic",
                        APPDATA=tmp, LOCALAPPDATA=tmp, HOME=tmp, USERPROFILE=tmp,
-                       TEMP=tmp, TMP=tmp, SAMPLEROD_REAL_SMOKE_ROOT=tmp)
+                       TEMP=tmp, TMP=tmp, SAMPLEROD_REAL_SMOKE_ROOT=tmp, SAMPLEROD_REAL_SMOKE_MODE=mode)
             result = subprocess.run([sys.executable, "-u", __file__, "--child"],
                                     cwd=root, env=env, capture_output=True, text=True,
                                     encoding="utf-8", errors="replace", timeout=180)
@@ -77,7 +86,8 @@ def child():
     from backend.models.sample import Sample
     from backend.models.SampleLibrary import SampleBank
     from backend.models import screenshot
-    os.environ[MODE_ENV] = "mosaic"
+    mode = os.environ.get("SAMPLEROD_REAL_SMOKE_MODE", "mosaic")
+    os.environ[MODE_ENV] = mode
     app = QApplication([])
     app.setQuitOnLastWindowClosed(False)
     theme.manager.apply()
@@ -127,6 +137,33 @@ def child():
         ctx = context_module.AppContext()
         assert ctx.remote_control is None
         win = MainWindow(ctx)
+        if mode in ("classic", "modular"):
+            try:
+                win.start()
+                assert win._mosaic_workspace is None
+                if mode == "classic":
+                    until(lambda: win.atelier_widget is not None, "Classic atelier did not load")
+                    assert hasattr(win.atelier_widget, "reserve_pane") and hasattr(win.atelier_widget, "labo_panel")
+                    assert win.isVisible()
+                else:
+                    until(lambda: win._window_manager is not None and win._workspace_window.isVisible(), "Modular workspace did not load")
+                    assert win._window_manager.instances_for_type("reserve")
+                assert len(ctx.sample_store.get_cached()) == 2
+            finally:
+                if mode == "modular":
+                    win._quit_app()
+                else:
+                    win.close()
+                QTest.qWait(250)
+            assert ctx.recorder.closed
+            assert not ctx.sample_store._integrity_worker.isRunning()
+            assert not ctx.sample_store._scale_analysis._worker.isRunning()
+            assert ctx.stem_separator._thread is None
+            assert not win.record_widget.poll_timer.isActive()
+            engine.dispose()
+            pygame.mixer.quit()
+            print("SMOKE PASSED", mode, flush=True)
+            return
         try:
             win.start()
             until(lambda: getattr(win, "_mosaic_workspace", None) is not None, "No mosaic")
