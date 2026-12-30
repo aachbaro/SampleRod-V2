@@ -8,6 +8,7 @@ from PySide6.QtGui import QPainter,QColor,QPen,QPainterPath
 from PySide6.QtWidgets import (QWidget,QFrame,QVBoxLayout,QHBoxLayout,QGridLayout,QLabel,QTabWidget,
     QComboBox,QSpinBox,QDoubleSpinBox,QScrollArea,QDial,QCheckBox,QSizePolicy)
 from smooth import SmoothButton,RoundedFrame
+from hit_marking import HitMarker
 
 def label(text,name=""):
     w=QLabel(text);w.setObjectName(name);return w
@@ -32,6 +33,7 @@ def hrow(*widgets):
     return l
 
 class MiniWave(QWidget):
+    sliceClicked=Signal(int)
     """Schematic waveform: deterministic pixel geometry, no sound or audio data."""
     def __init__(self,seed=1,color="#388267",dark=False,slices=0,height=32,shape=""):
         super().__init__();self.seed=seed;self.color=color;self.dark=dark;self.slices=slices;self.shape=shape
@@ -70,7 +72,9 @@ class MiniWave(QWidget):
             x=margin+span*self.progress;p.setPen(QPen(QColor("#bd4d50"),1.5));p.drawLine(int(x),2,int(x),self.height()-3)
         p.end()
     def mousePressEvent(self,event):
-        if self.slices:self.selection=max(0,min(self.slices-1,int(event.position().x()/max(1,self.width())*self.slices)))
+        if self.slices:
+            self.selection=max(0,min(self.slices-1,int(event.position().x()/max(1,self.width())*self.slices)))
+            self.sliceClicked.emit(self.selection)
         else:self.progress=max(0.,min(1.,event.position().x()/max(1,self.width())))
         self.update()
 
@@ -158,17 +162,17 @@ class Pattern(QWidget):
 
 class BreakDemo(QWidget):
     rendered=Signal(int)
-    def __init__(self,fixture_id,source_lookup):
-        super().__init__();self.fixture_id=fixture_id;self.source_lookup=source_lookup;self.source_index=1;self.seed=7;self.setAcceptDrops(True)
+    def __init__(self,fixture_id,source_lookup,duration_lookup,audition=None):
+        super().__init__();self.fixture_id=fixture_id;self.source_lookup=source_lookup;self.duration_lookup=duration_lookup;self.source_index=1;self.seed=7;self.setAcceptDrops(True)
         root=QVBoxLayout(self);root.setContentsMargins(0,0,0,0);root.setSpacing(5)
         self.source=label("Percussion 02 · aperçu fictif","section");root.addWidget(self.source)
         self.wave=MiniWave(9,dark=True,slices=8,height=72);root.addWidget(self.wave)
         self.tabs=QTabWidget();self.tabs.setDocumentMode(True);self.tabs.tabBar().setDrawBase(False);root.addWidget(self.tabs,1)
         # Reproduce the original tool's broad modes and control families.
         cut=QWidget();cl=QVBoxLayout(cut);cl.setContentsMargins(2,2,2,2);cl.setSpacing(6)
-        cl.addWidget(label("8 slices · classification fictive","muted"))
-        cl.addLayout(hrow(btn("Découper"),btn("Analyser"),btn("Propager"),None))
-        cl.addWidget(label("K · Kick   S · Snare   H · Hats   G · Ghost","muted"));cl.addStretch(1)
+        self.hit_marker=HitMarker(combo,1,duration_lookup(1),audition);cl.addWidget(self.hit_marker,1)
+        self.hit_marker.selectionChanged.connect(self.mark_slice);self.mark_slice(0)
+        self.wave.sliceClicked.connect(lambda i:(self.tabs.setCurrentIndex(0),self.hit_marker.select(i,True)))
         tempo=QWidget();tl=QVBoxLayout(tempo);tl.setContentsMargins(2,2,2,2)
         bpm=QDoubleSpinBox();bpm.setRange(40,300);bpm.setValue(170);tl.addLayout(hrow(field("Tempo source",bpm),field("Grille",combo(["1/16","1/8","1/32"])),None))
         tl.addWidget(label("Quantification · synchronisation fictive","muted"));tl.addStretch()
@@ -204,11 +208,17 @@ class BreakDemo(QWidget):
         scroll.setWidget(g)
         self.tabs.addTab(cut,"Découpage");self.tabs.addTab(tempo,"Tempo");self.tabs.addTab(scroll,"Générateur")
         self.tabs.setCurrentIndex(2)
+        self.tabs.currentChanged.connect(self.cut_tab_changed)
         self.generate.clicked.connect(self.regenerate);self.bars.valueChanged.connect(self.regenerate)
         self.preview.toggled.connect(self.toggle_preview);self.render.clicked.connect(lambda:self.rendered.emit(self.source_index))
         self.timer=QTimer(self);self.timer.setInterval(90);self.timer.timeout.connect(self.tick)
+    def cut_tab_changed(self,index):
+        if index==0:QTimer.singleShot(0,self.hit_marker.table.setFocus)
+        else:self.hit_marker.stop()
+    def mark_slice(self,i):
+        self.wave.selection=i;self.wave.update()
     def stop_preview(self):
-        self.preview.setChecked(False)
+        self.preview.setChecked(False);self.hit_marker.stop()
     def regenerate(self,*_):
         self.seed+=1;self.pattern.make(16*self.bars.value(),self.seed)
     def toggle_preview(self,on):
@@ -218,6 +228,8 @@ class BreakDemo(QWidget):
         self.pattern.playhead=(self.pattern.playhead+1)%max(1,len(self.pattern.hits));self.pattern.update()
     def set_source(self,i):
         self.source_index=i;name,dur,_=self.source_lookup(i)
+        self.hit_marker.source=i;self.hit_marker.duration=self.duration_lookup(i)
+        for j in range(8):self.hit_marker.table.item(j,1).setText(f"{j*self.hit_marker.duration/8:.2f} s")
         self.source.setText(f"{name} · {dur} · source fictive");self.wave.seed=i+29;self.wave.update();self.regenerate()
     def dragEnterEvent(self,e):
         if self.fixture_id(e.mimeData()) is not None:e.acceptProposedAction()

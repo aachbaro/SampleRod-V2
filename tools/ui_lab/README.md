@@ -45,3 +45,10 @@ Le vrai moteur importe davantage de dépendances : démarrage chaud observé ~2,
 - Les flèches Waveform parcourent toujours les sons de la réserve ; les onglets peuvent être réordonnés.
 - Waveform mémorise sur disque les marqueurs, la sélection, la boucle, le zoom et les onglets des six sources fictives stables, séparément de la disposition. Les sons dérivés et les paramètres fictifs de Break/Stems restent propres à la session ; aucune donnée audio du prototype n'est persistée. Si une édition native a changé la durée, la sauvegarde des métadonnées n'écrase pas celles de la source initiale.
 - `--demo-tabs` illustre trois onglets dans Waveform et Stems ; les tests de restauration sont inclus dans `--smoke`.
+
+### Taille des modules et marquage des hits
+
+- Atelier scrollable lorsque les dimensions minimales de la mosaïque ne tiennent plus ; chaque module a également un défilement interne, ses en-têtes restent accessibles. La waveform grandit avec la place disponible et ses contrôles restent sous le tracé.
+- `--responsive-smoke` vérifie 42 configurations (7 tailles de 800×500 à 2560×1440, six dispositions dont cinq modules en ligne/colonne). `--size 800x500` fixe la taille d'un rendu.
+- Dans Break → Découpage, flèches haut/bas pour sélectionner et écouter le hit suivant/précédent, gauche/droite pour changer le type, A/Z/E/R pour Kick/Snare/Hat/Ghost, Espace pour réécouter, clic sur la waveform ou le bouton de lecture. La classification reste liée au document.
+- `--hits` ouvre directement la démo. Aperçus sonores isolés : transitoires de test originaux, non musicaux, faibles et temporaires, joués uniquement sur action explicite au clavier/souris. Tests et captures silencieux, aucun accès à la banque réelle ; le vrai moteur Break reste déconnecté.

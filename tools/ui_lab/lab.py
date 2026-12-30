@@ -11,6 +11,7 @@ from smooth import SmoothButton, RoundedFrame, SmoothLineEdit, install_native_bu
 from demo_modules import BreakDemo,MiniWave,combo
 from settings_demo import PreferencesDialog
 from document_tabs import SampleTabs,DocumentModule
+from hit_marking import HitAudition
 from mosaic import Mosaic, LayoutStore, ModuleChip, MODULES, module_mime, module_key, keys, leaf
 
 START = time.perf_counter()
@@ -22,7 +23,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QWidget, QFrame, QHBoxLayout,
     QVBoxLayout, QLabel, QPushButton, QListWidget, QListWidgetItem, QLineEdit,
     QSplitter, QTabWidget, QTreeWidget, QTreeWidgetItem, QAbstractItemView,
-    QInputDialog, QSizePolicy)
+    QInputDialog, QSizePolicy, QScrollArea)
 
 ROOT = Path(__file__).resolve().parent
 ITEMS = [
@@ -311,16 +312,17 @@ class BinButton(SmoothButton):
         self.dropped.emit(i);e.acceptProposedAction()
 
 class Lab(QWidget):
-    def __init__(self,sandbox,store,demo=False,demo_module=None):
+    def __init__(self,sandbox,store,demo=False,demo_module=None,hit_audio=False):
         super().__init__();self.sandbox=sandbox;self.current=-1
         self.setWindowTitle("SampleRod · Laboratoire visuel (simulation)")
-        self.setMinimumSize(1024,680);self.resize(1440,820)
+        self.setMinimumSize(800,500);self.resize(1440,820)
+        self.hit_audition=HitAudition(sandbox,hit_audio)
         main=QVBoxLayout(self);main.setContentsMargins(8,8,8,6);main.setSpacing(6)
         self.split=QSplitter(Qt.Orientation.Horizontal);self.split.setObjectName("workspaceSplit")
         self.split.setHandleWidth(7);self.split.setChildrenCollapsible(False);main.addWidget(self.split,1)
 
         # LEFT: two real tabs, each with its own view and a common search field.
-        self.reserve,l=panel(margin=10);self.reserve.setMinimumWidth(204);self.reserve.setMaximumWidth(360);self.split.addWidget(self.reserve)
+        self.reserve,l=panel(margin=10);self.reserve.setMinimumWidth(165);self.reserve.setMaximumWidth(360);self.split.addWidget(self.reserve)
         l.addLayout(row(label("Réserve","section"),None,label("6 sons","chip")))
         self.search=SmoothLineEdit();self.search.setPlaceholderText("Rechercher…");l.addWidget(self.search)
         self.reserve_tabs=QTabWidget();self.reserve_tabs.setObjectName("reserveTabs");self.reserve_tabs.setDocumentMode(True);self.reserve_tabs.tabBar().setDrawBase(False)
@@ -336,7 +338,7 @@ class Lab(QWidget):
         self.search.textChanged.connect(self.filter)
 
         # CENTER: module palette + internal, draggable and persistent mosaic.
-        self.workshop=WorkshopDrop();self.workshop.setMinimumWidth(550)
+        self.workshop=WorkshopDrop();self.workshop.setMinimumWidth(440)
         wl=QVBoxLayout(self.workshop);wl.setContentsMargins(10,10,10,10);wl.setSpacing(7)
         self.split.addWidget(self.workshop)
         wl.addLayout(row(label("Atelier","section"),None,label("Glisser un module ou un son","muted")))
@@ -346,7 +348,11 @@ class Lab(QWidget):
         for key in MODULES:
             chip=ModuleChip(key);chip.clicked.connect(lambda _,k=key:self.mosaic.add(k))
             self.palette[key]=chip;palette.addWidget(chip)
-        palette.addStretch();wl.addLayout(palette)
+        palette.addStretch()
+        palette_widget=QWidget();palette_widget.setLayout(palette)
+        self.palette_scroll=QScrollArea();self.palette_scroll.setObjectName("paletteScroll");self.palette_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.palette_scroll.setWidgetResizable(True);self.palette_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.palette_scroll.setWidget(palette_widget);self.palette_scroll.setFixedHeight(40);wl.addWidget(self.palette_scroll)
         wavepanel,e=panel("inset",0);self.wavepanel=wavepanel;self.wave_layout=e
         self.grip=CurrentAudioGrip();self.title=SmoothLineEdit();self.title.setObjectName("sampleName");self.title.setPlaceholderText("Nom du son");self.name=self.title
         self.meta=label("","muted");self.save=Circle("check","Valider le nom (simulation)")
@@ -365,7 +371,7 @@ class Lab(QWidget):
         def stem_document(i):
             doc=StemDocument();doc.opened.connect(self.open_sample);doc.set_source(i);return doc
         def break_document(i):
-            doc=BreakDemo(fixture_id,lambda i:ITEMS[i]);doc.set_source(i);doc.rendered.connect(lambda source,d=doc:self.render_break_mock(source,d));return doc
+            doc=BreakDemo(fixture_id,lambda i:ITEMS[i],lambda i:DURATIONS[i],self.hit_audition);doc.set_source(i);doc.rendered.connect(lambda source,d=doc:self.render_break_mock(source,d));return doc
         self.stems=DocumentModule(lambda i:ITEMS[i],fixture_id,stem_document,0)
         self.break_demo=DocumentModule(lambda i:ITEMS[i],fixture_id,break_document,1)
         bodies={"waveform":wavepanel,"artifacts":artifacts,"stems":self.stems,"break":self.break_demo}
@@ -377,14 +383,17 @@ class Lab(QWidget):
             bodies[key]=p
         demo_tree={"axis":"h","ratio":.68,"parts":[{"axis":"v","ratio":.68,"parts":[leaf("waveform"),leaf("artifacts")]},{"axis":"v","ratio":.5,"parts":[leaf("stems"),leaf("break")]}]}
         self.mosaic=Mosaic(bodies,store,leaf(demo_module) if demo_module else (demo_tree if demo else None))
-        wl.addWidget(self.mosaic,1)
+        self.mosaic_scroll=QScrollArea();self.mosaic_scroll.setObjectName("mosaicScroll");self.mosaic_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.mosaic_scroll.setWidgetResizable(True);self.mosaic_scroll.setWidget(self.mosaic);wl.addWidget(self.mosaic_scroll,1)
         self.mosaic.changed.connect(self.layout_changed)
+        self.stems.documentOpened.connect(lambda:self.mosaic.tiles["stems"].watch_children())
+        self.break_demo.documentOpened.connect(lambda:self.mosaic.tiles["break"].watch_children())
         for chip in self.palette.values():chip.dragFinished.connect(self.mosaic.clear_previews)
         self.prev.clicked.connect(lambda:self.step(-1));self.next.clicked.connect(lambda:self.step(1))
 
         # RIGHT: compact bins, accept both tree/history drags and a click to
         # classify the current fixture. Nothing moves on disk.
-        self.right_column=QWidget();self.right_column.setMinimumWidth(151);self.right_column.setMaximumWidth(270)
+        self.right_column=QWidget();self.right_column.setMinimumWidth(135);self.right_column.setMaximumWidth(270)
         right=QVBoxLayout(self.right_column);right.setContentsMargins(0,0,0,0);right.setSpacing(6)
         self.split.addWidget(self.right_column)
         self.settings_dialog=None
@@ -448,6 +457,7 @@ class Lab(QWidget):
         opened=keys(self.mosaic.tree)
         for key,chip in self.palette.items():
             chip.setProperty("opened",key in opened);chip.style().unpolish(chip);chip.style().polish(chip)
+        if "break" not in opened and self.break_demo.current_doc is not None:self.break_demo.current_doc.stop_preview()
         if "waveform" not in opened and self.wave.currentWidget() is not None:
             self.wave.currentWidget().stop_audio()
         QTimer.singleShot(0,self.fit_wave)
@@ -456,7 +466,10 @@ class Lab(QWidget):
         # width; the native renderer redraws automatically on range change.
         if not hasattr(self,"mosaic") or "waveform" not in keys(self.mosaic.tree) or self.wave.currentWidget() is None:return
         native=self.wave.currentWidget()
-        if native.plot.height()!=204:native.plot.setFixedHeight(204)
+        view=self.mosaic.tiles["waveform"].scroll.viewport()
+        desired=max(160,min(560,view.height()-165))
+        if native.plot.height()!=desired:
+            native.plot.setFixedHeight(desired);native.updateGeometry();self.wave.updateGeometry();self.wavepanel.updateGeometry()
     def resizeEvent(self,event):
         super().resizeEvent(event)
         if hasattr(self,"mosaic"):QTimer.singleShot(0,self.fit_wave)
@@ -502,6 +515,11 @@ class Lab(QWidget):
     def rename(self):
         if self.name.text().strip():self.title.setText(self.name.text().strip());self.status.setText("Nom modifié · simulation")
 
+def wait_motion(w):
+    deadline=time.perf_counter()+2.0
+    while w.mosaic.motion is not None and time.perf_counter()<deadline:QTest.qWait(30)
+    QApplication.processEvents();assert w.mosaic.motion is None
+
 def smoke_layout(w):
     assert w.split.count()==3
     # Rounded vector edge: sample the top-left curve for intermediate coverage.
@@ -546,21 +564,38 @@ def smoke_layout(w):
     demo.bars.setValue(2);assert len(demo.pattern.hits)==32;demo.bars.setValue(1)
     demo.preview.setChecked(True);assert demo.timer.isActive();demo.preview.setChecked(False)
     old_count=w.artifacts.count();demo.render.click();assert w.artifacts.count()==old_count+1
+    demo.tabs.setCurrentIndex(0);hits=demo.hit_marker;hits.table.setFocus();QTest.keyClick(hits.table,Qt.Key.Key_Down)
+    assert hits.table.currentRow()==1 and hits.last_preview==1 and hits.preview_count==1
+    QTest.keyClick(hits.table,Qt.Key.Key_Z);assert hits.combos[1].currentIndex()==2
+    QTest.keyClick(hits.table,Qt.Key.Key_Right);assert hits.combos[1].currentIndex()==3
+    QTest.keyClick(hits.table,Qt.Key.Key_Left);assert hits.combos[1].currentIndex()==2
+    QTest.keyClick(hits.table,Qt.Key.Key_Space);assert hits.preview_count==2 and hits.last_preview==1
+    QTest.keyClick(hits.table,Qt.Key.Key_A);assert hits.combos[1].currentIndex()==1
+    QTest.keyClick(hits.table,Qt.Key.Key_E);assert hits.combos[1].currentIndex()==3
+    QTest.keyClick(hits.table,Qt.Key.Key_R);assert hits.combos[1].currentIndex()==4
+    from unittest.mock import patch
+    audition=HitAudition(w.sandbox,True)
+    with patch("winsound.PlaySound") as play_test:
+        assert audition.play(1,0) and audition.play(1,1)
+        assert play_test.call_count==2
+        for path in audition.paths.values():
+            data,sr=w.sandbox.sf.read(path);assert sr==24000 and len(data)==4800 and max(abs(data))<=.16
+        audition.stop();assert play_test.call_count==3
     demo.bars.setValue(3);w.break_demo.set_source(0);assert w.break_demo.current_doc is not demo
-    w.break_demo.sample_tabs.close_id(1);w.break_demo.set_source(1);assert w.break_demo.current_doc is demo and demo.bars.value()==3
+    w.break_demo.sample_tabs.close_id(1);w.break_demo.set_source(1);assert w.break_demo.current_doc is demo and demo.bars.value()==3 and hits.combos[1].currentIndex()==4
     w.mosaic.finish_motion();w.mosaic.remove("artifacts");QTest.qWait(330)
-    w.mosaic.remove("break");QTest.qWait(330);w.mosaic.remove("stems");QTest.qWait(330);QApplication.processEvents()
-    assert keys(w.mosaic.tree)==["waveform"] and w.mosaic.store.load()==w.mosaic.tree
+    w.mosaic.remove("break");QTest.qWait(330);wait_motion(w);w.mosaic.remove("stems");QTest.qWait(330);wait_motion(w);QApplication.processEvents()
+    assert keys(w.mosaic.tree)==["waveform"] and w.mosaic.store.load()==w.mosaic.tree,(w.mosaic.tree,w.mosaic.store.load(),bool(w.mosaic.motion))
     # Click to add animates a real splitter; removing retracts before rebuilding.
     w.mosaic.add("compose");QApplication.processEvents()
     if os.getenv("SAMPLEROD_LAB_REDUCE_MOTION")!="1":
         QTest.qWait(70);assert w.mosaic.motion is not None
         split,node,index=w.mosaic._parent_split("compose")
         mid=split.sizes()[index];assert mid<sum(split.sizes())*.5
-    QTest.qWait(330);assert "compose" in keys(w.mosaic.tree) and w.mosaic.motion is None
+    QTest.qWait(330);wait_motion(w);assert "compose" in keys(w.mosaic.tree) and w.mosaic.motion is None
     w.mosaic.remove("compose")
     if os.getenv("SAMPLEROD_LAB_REDUCE_MOTION")!="1":assert w.mosaic.motion is not None
-    QTest.qWait(330);assert keys(w.mosaic.tree)==["waveform"] and w.mosaic.store.load()==w.mosaic.tree
+    QTest.qWait(330);wait_motion(w);assert keys(w.mosaic.tree)==["waveform"] and w.mosaic.store.load()==w.mosaic.tree,(w.mosaic.tree,w.mosaic.store.load(),bool(w.mosaic.motion))
     leaf=w.tree.leaves[1];assert leaf.parent().parent().parent() is w.tree.root_folder
     assert not (w.tree.root_folder.flags()&Qt.ItemFlag.ItemIsDragEnabled)
     assert leaf.flags()&Qt.ItemFlag.ItemIsDragEnabled
@@ -613,6 +648,40 @@ def smoke_layout(w):
     d.close();assert not d.isVisible()
     print("THREE_PANE_SMOKE_OK SETTINGS_SMOKE_OK DOCUMENT_TABS_SMOKE_OK",flush=True)
 
+
+def smoke_responsive(w):
+    """Exercise different window sizes and mosaic trees, including extreme split ratios."""
+    arrangements=[leaf("waveform"),{"axis":"h","ratio":.5,"parts":[leaf("waveform"),leaf("stems")]},
+        {"axis":"h","ratio":.5,"parts":[{"axis":"v","ratio":.5,"parts":[leaf("waveform"),leaf("break")]},{"axis":"v","ratio":.5,"parts":[leaf("stems"),leaf("artifacts")]}]},
+        {"axis":"h","ratio":.12,"parts":[leaf("waveform"),{"axis":"h","ratio":.88,"parts":[leaf("break"),leaf("stems")]}]}]
+    arrangements.append({"axis":"h","ratio":.5,"parts":[{"axis":"h","ratio":.5,"parts":[leaf("waveform"),leaf("stems")]},{"axis":"h","ratio":.5,"parts":[leaf("break"),{"axis":"h","ratio":.5,"parts":[leaf("artifacts"),leaf("compose")]}]}]})
+    arrangements.append({"axis":"v","ratio":.5,"parts":[{"axis":"v","ratio":.5,"parts":[leaf("waveform"),leaf("stems")]},{"axis":"v","ratio":.5,"parts":[leaf("break"),{"axis":"v","ratio":.5,"parts":[leaf("artifacts"),leaf("compose")]}]}]})
+    dimensions=[(800,500),(900,600),(1024,600),(1280,720),(1440,820),(1920,1080),(2560,1440)]
+    n=0;overflow=0
+    for tree in arrangements:
+        w.mosaic.tree=tree;w.mosaic.build();QApplication.processEvents()
+        for width,height in dimensions:
+            w.resize(width,height);QTest.qWait(35);QApplication.processEvents()
+            assert w.size()==QSize(width,height),(w.size(),width,height)
+            assert w.split.sizes()[1]>0 and all(x>0 for x in w.split.sizes())
+            for outer in (w.mosaic_scroll.horizontalScrollBar(),w.mosaic_scroll.verticalScrollBar()):
+                if outer.maximum()>0:
+                    overflow+=1;outer.setValue(outer.maximum());assert outer.value()==outer.maximum();outer.setValue(0)
+            for k in keys(tree):
+                tile=w.mosaic.tiles[k];assert tile.isVisible() and tile.scroll.viewport().width()>0 and tile.scroll.viewport().height()>0,(k,width,height)
+                assert tile.rect().contains(tile.close_button.mapTo(tile,QPoint(0,0)))
+                assert tile.rect().contains(tile.close_button.mapTo(tile,QPoint(tile.close_button.width()-1,tile.close_button.height()-1)))
+                for bar in (tile.scroll.horizontalScrollBar(),tile.scroll.verticalScrollBar()):
+                    if bar.maximum()>0:
+                        overflow+=1;bar.setValue(bar.maximum());assert bar.value()==bar.maximum();bar.setValue(0)
+                assert tile.body.width()>=tile.scroll.viewport().width() or tile.scroll.horizontalScrollBar().maximum()==0
+            if "waveform" in keys(tree):
+                wave=w.wave.currentWidget();assert wave.play_button.mapTo(wave,QPoint(0,0)).y()>=wave.plot.mapTo(wave,QPoint(0,0)).y()+wave.plot.height(),(width,height,wave.plot.geometry())
+            n+=1
+            print(f"RESPONSIVE {width}x{height} modules={len(keys(tree))}",flush=True)
+    assert overflow>0
+    print(f"RESPONSIVE_SMOKE_OK {n} configurations, {overflow} scroll axes",flush=True)
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--smoke",action="store_true")
@@ -620,6 +689,9 @@ def main():
     parser.add_argument("--explorer",action="store_true",help="Capture ou ouvrir l’explorateur plutôt que l’historique")
     parser.add_argument("--demo-layout",action="store_true",help="Aperçu de mosaïque sans toucher à la disposition enregistrée")
     parser.add_argument("--demo-module",choices=["break","stems"],help="Aperçu d’un module seul, sans modifier la disposition personnelle")
+    parser.add_argument("--hits",action="store_true",help="Ouvrir directement le marquage clavier de Break")
+    parser.add_argument("--size",help="Dimensions du rendu, par exemple 1024x600")
+    parser.add_argument("--responsive-smoke",action="store_true",help="Tester plusieurs dimensions et dispositions")
     parser.add_argument("--demo-tabs",action="store_true",help="Illustrer plusieurs onglets fictifs")
     parser.add_argument("--settings",action="store_true",help="Ouvrir la maquette de préférences")
     parser.add_argument("--preview-drop",action="store_true",help="Afficher la prévisualisation d’un dépôt dans la capture")
@@ -631,12 +703,18 @@ def main():
     for path in (ROOT/"fonts").glob("*.ttf"):QFontDatabase.addApplicationFont(str(path))
     family="Space Grotesk" if "Space Grotesk" in QFontDatabase.families() else "Segoe UI"
     app.setFont(QFont(family,11))
-    storage=(sandbox.root/"workspace.json" if args.smoke or args.screenshot or args.demo_layout or args.demo_module or args.demo_tabs else Path(os.environ["LOCALAPPDATA"])/"SampleRodVisualLab"/"workspace.json")
-    w=Lab(sandbox,LayoutStore(storage),demo=args.demo_layout,demo_module=args.demo_module);w.show()
+    storage=(sandbox.root/"workspace.json" if args.smoke or args.responsive_smoke or args.screenshot or args.demo_layout or args.demo_module or args.demo_tabs or args.hits else Path(os.environ["LOCALAPPDATA"])/"SampleRodVisualLab"/"workspace.json")
+    w=Lab(sandbox,LayoutStore(storage),demo=args.demo_layout,demo_module="break" if args.hits else args.demo_module,hit_audio=not (args.smoke or args.responsive_smoke or args.screenshot));w.show()
+    if args.size:
+        width,height=(int(x) for x in args.size.lower().split("x"));w.resize(width,height)
     def ready():
         try:
             print(f"UI_READY {time.perf_counter()-START:.3f}s | font={family}",flush=True)
             if args.smoke:smoke_layout(w)
+            if args.responsive_smoke:smoke_responsive(w)
+            if args.hits:
+                w.break_demo.current_doc.tabs.setCurrentIndex(0)
+                w.break_demo.current_doc.hit_marker.table.setFocus()
             if args.explorer:w.reserve_tabs.setCurrentIndex(1)
             if args.preview_drop:
                 w.mosaic.tiles["waveform"].show_preview("stems","right");QTest.qWait(205)
@@ -645,14 +723,14 @@ def main():
                 w.open_sample(0);w.mosaic.add("stems");w.stems.set_source(1);w.stems.set_source(2);w.stems.set_source(0);QTest.qWait(350)
             if args.settings:w.open_settings()
             if args.screenshot:
-                app.processEvents()
+                QTest.qWait(170);app.processEvents()
                 target=w.settings_dialog if args.settings else w
                 if not target.grab().save(str(args.screenshot)):raise RuntimeError("Capture impossible")
-            if args.smoke or args.screenshot:app.quit()
+            if args.smoke or args.responsive_smoke or args.screenshot:app.quit()
         except BaseException:
             import traceback;traceback.print_exc();app.exit(1)
     QTimer.singleShot(0,ready)
     try:return app.exec()
-    finally:w.wave.set_open_tabs(w.wave_tabs.ids(),w.current);w.wave.flush();w.wave.stop_all();sandbox.close()
+    finally:w.hit_audition.stop();w.wave.set_open_tabs(w.wave_tabs.ids(),w.current);w.wave.flush();w.wave.stop_all();sandbox.close()
 if __name__=="__main__":
     sys.exit(main())

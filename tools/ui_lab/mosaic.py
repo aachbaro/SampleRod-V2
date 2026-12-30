@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from PySide6.QtCore import Qt, QPoint, QRect, QMimeData, QByteArray, QTimer, QEvent, Signal, QVariantAnimation, QEasingCurve
 from PySide6.QtGui import QDrag,QCursor
-from PySide6.QtWidgets import QApplication,QWidget,QFrame,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QSplitter,QBoxLayout,QSizePolicy,QGraphicsOpacityEffect
+from PySide6.QtWidgets import QApplication,QWidget,QFrame,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QSplitter,QBoxLayout,QSizePolicy,QGraphicsOpacityEffect,QScrollArea
 
 from smooth import RoundedFrame,SmoothButton
 
@@ -107,7 +107,7 @@ class Tile(RoundedFrame):
         super().__init__()
         self.key=key;self.area=area;self.body=body
         self.setObjectName("mosaicTile");self.setAcceptDrops(True)
-        self.setMinimumSize(300 if key=="waveform" else 140,255 if key=="waveform" else 100)
+        self.setMinimumSize(255 if key=="waveform" else 205,155)
         self.preview_layout=QBoxLayout(QBoxLayout.Direction.LeftToRight,self)
         self.preview_layout.setContentsMargins(2,2,2,2);self.preview_layout.setSpacing(6)
         self.contents=QWidget(self);self.contents.setObjectName("tileContents")
@@ -116,9 +116,12 @@ class Tile(RoundedFrame):
         layout=QVBoxLayout(self.contents);layout.setContentsMargins(6,5,6,5);layout.setSpacing(6)
         top=QHBoxLayout();top.setContentsMargins(0,0,0,0);top.setSpacing(5)
         self.handle=ModuleChip(key,True);self.handle.dragFinished.connect(area.clear_previews);top.addWidget(self.handle);top.addStretch()
-        close=SmoothButton("×");close.setObjectName("tileClose");close.setFixedSize(24,24)
+        close=SmoothButton("×");self.close_button=close;close.setObjectName("tileClose");close.setFixedSize(24,24)
         close.setToolTip("Retirer "+MODULES[key]+" de la mosaïque");close.clicked.connect(lambda:self.closed.emit(key));top.addWidget(close)
-        layout.addLayout(top);layout.addWidget(body,1)
+        layout.addLayout(top)
+        self.scroll=QScrollArea();self.scroll.setObjectName("moduleScroll");self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setWidgetResizable(True);self.scroll.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Ignored);self.scroll.setMinimumSize(0,0)
+        self.scroll.setWidget(body);layout.addWidget(self.scroll,1)
         self.overlay=RoundedFrame(self);self.overlay.setObjectName("dropPreview")
         self.overlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents,True)
         self.overlay.setMinimumSize(90,85)
@@ -130,7 +133,7 @@ class Tile(RoundedFrame):
     def watch_children(self):
         # Graphics views and item views can receive drops before their parent.
         # Intercept ONLY the lab's module MIME; preserve native mouse/drag input.
-        for child in self.body.findChildren(QWidget):
+        for child in [self.scroll.viewport(),self.body,*self.body.findChildren(QWidget)]:
             child.installEventFilter(self)
     def eventFilter(self,watched,event):
         kind=event.type()
@@ -264,12 +267,19 @@ class Mosaic(QWidget):
             else:
                 root=self.make_node(self.tree)
             self.root_widget=root;self.host.addWidget(root,1);root.show()
+            self.setMinimumSize(*self.required_extent(self.tree))
             for key in keys(self.tree):self.tiles[key].show()
             if old is not None and old not in self.tiles.values():old.deleteLater()
             epoch=self.epoch
             QTimer.singleShot(0,lambda:self.restore_ratios() if self.epoch==epoch and self.motion is None else None)
         finally:self.rebuilding=False
         self.changed.emit()
+    def required_extent(self,node):
+        if node is None:return (180,140)
+        if "module" in node:
+            return (255 if node["module"]=="waveform" else 205,155)
+        a,b=[self.required_extent(part) for part in node["parts"]]
+        return (a[0]+b[0]+7,max(a[1],b[1])) if node["axis"]=="h" else (max(a[0],b[0]),a[1]+b[1]+7)
     def make_node(self,node):
         if "module" in node:return self.tiles[node["module"]]
         split=QSplitter(Qt.Orientation.Horizontal if node["axis"]=="h" else Qt.Orientation.Vertical)

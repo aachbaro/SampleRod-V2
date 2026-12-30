@@ -40,6 +40,7 @@ class SampleTabs(QTabBar):
         if j>=0 and self.tabData(j) is not None:self.opened.emit(self.tabData(j))
 
 class DocumentModule(QWidget):
+    documentOpened=Signal()
     """Lazy per-source widgets. No document is destroyed on navigation or tab close."""
     def __init__(self,lookup,decode,factory,initial=None):
         super().__init__();self.lookup=lookup;self.decode=decode;self.factory=factory;self.documents={}
@@ -57,7 +58,7 @@ class DocumentModule(QWidget):
         old=self.current_doc
         if old is not None and hasattr(old,"stop_preview"):old.stop_preview()
         if i not in self.documents:
-            doc=self.factory(i);doc.setAcceptDrops(False);self.documents[i]=doc;self.stack.addWidget(doc)
+            doc=self.factory(i);doc.setAcceptDrops(False);self.documents[i]=doc;self.stack.addWidget(doc);self.documentOpened.emit()
         self.active_id=i;self.stack.setCurrentWidget(self.documents[i])
         self.sample_tabs.open(i)
     def dragEnterEvent(self,e):
