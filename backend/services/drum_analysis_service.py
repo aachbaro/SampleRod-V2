@@ -643,7 +643,14 @@ class _DrumPatternRenderWorker(QThread):
             seed = int(getattr(self._pattern, "seed", 0) or 0)
             bars = int(getattr(self._pattern, "bars", 1) or 1)
             temp_path = _pattern_render_temp_path(source_path, self._target_bpm, seed)
-            sf.write(temp_path, rendered.audio, int(rendered.sample_rate))
+            # The engine's raw render ends at the final audible event. Its
+            # loop buffer is the complete musical grid, including silent
+            # steps, and trims overflow beyond the last bar. Use that canonical
+            # PCM for desktop playback, selected ranges, and pattern exports.
+            loop_audio = rendered.loop_audio
+            if loop_audio is None or len(loop_audio) == 0:
+                raise ValueError("Le rendu ne contient pas de grille audio")
+            sf.write(temp_path, loop_audio, int(rendered.sample_rate))
             stem = Path(source_path).stem or "break"
             display_name = f"{stem}_break_seed_{seed}_{int(round(self._target_bpm))}bpm"
             self.renderReady.emit(
@@ -651,7 +658,7 @@ class _DrumPatternRenderWorker(QThread):
                     source_path=source_path,
                     display_name=display_name,
                     temp_path=temp_path,
-                    duration_s=float(rendered.duration_s or 0.0),
+                    duration_s=float(len(loop_audio)) / int(rendered.sample_rate),
                     sample_rate=int(rendered.sample_rate),
                     target_bpm=self._target_bpm,
                     tail_mode=self._tail_mode,
