@@ -140,7 +140,8 @@ class RecentPhaseFTests(unittest.TestCase):
         self.assertTrue(card.options_button.isVisibleTo(card))
         self.assertFalse(card.length_label.isVisibleTo(card))
         self.assertFalse(card.key_badge.isVisibleTo(card))
-        self.assertIn("…", card.name_label.text())
+        self.assertTrue(card.name_label.displayText().endswith(("\u2026", "...")))
+        self.assertEqual(card.name_label.toolTip(), card.sample.name)
 
     def test_page_selection_wording_and_contextual_bulk_bar(self):
         host = _UiHost()
