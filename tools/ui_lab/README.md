@@ -19,3 +19,13 @@ La réserve est fictive, les signaux de test sont non musicaux, et la sortie est
 - `launch-samplerod-lab.bat --screenshot <chemin.png>` : capture du prototype uniquement.
 
 Le vrai moteur importe davantage de dépendances : démarrage chaud observé ~2,2–2,8 s contre ~0,7 s de la maquette fictive ; premier démarrage à froid variable. Ne pas publier ce lab comme version utilisateur. Intégrer ensuite progressivement les écrans et modules existants dans une interface unifiée, sans perdre leurs comportements.
+
+
+## Disposition à trois panneaux et mosaïque
+
+- Réserve à gauche : deux onglets réels, Historique et Explorateur. Dossiers imbriqués (dépliables récursivement), recherche, glisser-déposer uniquement des feuilles audio ou cartes de l'historique, double-clic pour ouvrir. Tout est fictif.
+- Atelier : bandeau de puces Waveform, Artefacts, Break, Stems, Compose. Cliquer pour ajouter, ou glisser sur un bord d'un module. Le module présent se pré-réduit réellement pour laisser une place au futur module ; la prévisualisation disparaît à l'annulation, sans changer l'arbre. Au dépôt, un séparateur horizontal ou vertical crée la mosaïque, replaçable par drag du bandeau ou de l'en-tête du module. Les séparateurs sont réglables ; fermer un module ne touche pas aux fichiers. Une instance de chaque module dans cette maquette.
+- Sauvegarde automatique de l'arbre des modules et proportions des séparateurs dans un fichier JSON propre au laboratoire, sous `%LOCALAPPDATA%/SampleRodVisualLab/workspace.json` (pas les réglages SampleRod). La sauvegarde se fait au dépôt, retrait et déplacement d'un séparateur ; les previews ne changent pas le fichier. Les captures et tests utilisent un fichier temporaire indépendant.
+- Bins à droite : petits boutons, assignation fictive par clic ou dépôt. Pas d'enregistrement dans la fenêtre ; l'enregistreur flottant de production reste inchangé.
+- Un pictogramme vert avec grip signale chaque son glissable (historique, feuilles audio, son courant, artefacts et stems). Déposer un son dans Stems affiche quatre résultats **simulés** (Voix, Drums, Bass, Autres). Chaque résultat peut être redéposé dans la waveform ou dans un bin ; aucun traitement stems réel. Les modules Break et Compose sont ici des emplacements visuels.
+- `--demo-layout --explorer --screenshot <chemin.png>` : exemple à quatre modules. `--preview-drop --screenshot <chemin.png>` : prévisualisation d'un split droite avec waveform réellement réduite. `--smoke` vérifie les changements de l'arbre, ratios persistants, annulation/reflow, dossiers/drag MIME, stems et bins simulés, géométrie à 1024 px, raccourcis natifs.
