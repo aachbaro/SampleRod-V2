@@ -126,9 +126,9 @@ def child():
         header = table.horizontalHeader()
         view = header.viewport()
         point = lambda c: QPoint(header.sectionViewportPosition(c) + header.sectionSize(c)//2, 9)
-        QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=point(1))
+        QTest.mousePress(view, Qt.MouseButton.RightButton, pos=point(1))
         QTest.mouseMove(view, point(3), 25)
-        QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=point(3))
+        QTest.mouseRelease(view, Qt.MouseButton.RightButton, pos=point(3))
         assert panel._pattern_loop_range == (2,4)
         assert table.horizontalHeaderItem(2).background().color().name() == "#346a83"
         capture = os.environ.get("SAMPLEROD_GENERATOR_CAPTURE")
@@ -217,8 +217,36 @@ def child():
         assert panel.stop_button.isEnabled()
         panel.stop_button.click()
         assert not panel._active_preview_path and not panel.preview_button.isChecked()
-        QTest.mouseClick(view, Qt.MouseButton.LeftButton, pos=point(2)); QTest.qWait(50)
+        # Right click inside selected range clears it and explicitly plays full.
+        QTest.mouseClick(view, Qt.MouseButton.RightButton, pos=point(2))
+        until(lambda: panel._is_preview_playing() and panel._active_preview_request == {"kind":"full"}, "clear selected loop into full playback")
+        assert panel._pattern_loop_range is None
+        # Right single click unselected audible step selects exactly that step.
+        single = next(i for i in range(table.columnCount()) if table.item(2,i).text()!="-")
+        QTest.mouseClick(view, Qt.MouseButton.RightButton, pos=point(single))
+        assert panel._pattern_loop_range == (single+1,single+1)
+        until(lambda: panel._active_preview_request == {"kind":"loop_range","start_step":single+1,"end_step":single+1}, "single step loop")
+        # Right reverse drag selects the same ascending contiguous range.
+        QTest.mousePress(view, Qt.MouseButton.RightButton, pos=point(3))
+        QTest.mouseMove(view, point(1),25)
+        QTest.mouseRelease(view, Qt.MouseButton.RightButton, pos=point(1))
+        assert panel._pattern_loop_range == (2,4)
+        until(lambda: panel._active_preview_request == {"kind":"loop_range","start_step":2,"end_step":4}, "reverse range")
+        panel.stop_button.click()
+        # Left drag never exports and does not change the selection.
+        QTest.mousePress(view, Qt.MouseButton.LeftButton,pos=point(1))
+        QTest.mouseMove(view,point(6),25)
+        QTest.mouseRelease(view,Qt.MouseButton.LeftButton,pos=point(6))
+        assert panel._pattern_loop_range == (2,4) and app.activePopupWidget() is None and not artifacts
+        # Left click outside selection proposes only that step, without
+        # replacing selection or automatically emitting an artifact.
+        QTest.mouseClick(view, Qt.MouseButton.LeftButton,pos=point(6)); QTest.qWait(30)
         from PySide6.QtWidgets import QMenu
+        single_menu=app.activePopupWidget()
+        assert isinstance(single_menu,QMenu) and "step 7" in single_menu.actions()[0].text()
+        assert panel._pattern_loop_range == (2,4) and not artifacts
+        single_menu.close(); QTest.qWait(30)
+        QTest.mouseClick(view, Qt.MouseButton.LeftButton, pos=point(2)); QTest.qWait(50)
         menu = app.activePopupWidget()
         assert isinstance(menu, QMenu) and not artifacts
         assert panel._pattern_loop_range == (2,4)
@@ -231,6 +259,13 @@ def child():
         artifact = artifacts[0]
         assert artifact.metadata["start_step"] == 2 and artifact.metadata["end_step"] == 4
         assert Path(artifact.temp_path).resolve().is_relative_to(root)
+        QTest.mouseClick(view, Qt.MouseButton.LeftButton, pos=point(6)); QTest.qWait(20)
+        single_menu=app.activePopupWidget()
+        assert isinstance(single_menu,QMenu) and len(artifacts)==1
+        single_menu.actions()[0].trigger(); single_menu.close()
+        until(lambda:len(artifacts)==2,"single step artifact")
+        assert artifacts[1].metadata["start_step"] == artifacts[1].metadata["end_step"] == 7
+        assert panel._pattern_loop_range == (2,4)
         panel.pattern.set_playhead_step(3)
         assert table.item(2,2).background().color().name() == "#f0c05a"
         panel.pattern.set_playhead_step(None)

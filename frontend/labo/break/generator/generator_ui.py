@@ -581,11 +581,20 @@ class BreakGeneratorUIBuilder:
         self.widget.pattern_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.widget.pattern_table.setToolTip(
             "Clic gauche sur un Hit = jouer ce coup seul\n"
-            "Clic droit sur un Hit = ouvrir la slice dans Decoupage\n"
-            "Numeros : clic = jouer depuis ce step, glisser = selectionner une\n"
-            "plage et la boucler, clic droit = figer ou exporter la selection\n"
+            "Clic droit sur un Hit = ouvrir la slice dans Decoupage\n" +
+            ("Numéros : clic droit = boucle sur un step ; glisser au clic droit = plage.\n"
+             "Clic droit sur la sélection = désélectionner et lire tout le pattern.\n"
+             "Clic gauche = exporter le step ou la plage sélectionnée.\n" if self.integrated else
+             "Numeros : clic = jouer depuis ce step, glisser = selectionner une\n"
+             "plage et la boucler, clic droit = figer ou exporter la selection\n") +
             "Anc = imposer un type | Lock = garder ce step au prochain Generer"
         )
+        if self.integrated:
+            self.widget.pattern_table.horizontalHeader().setToolTip(
+                "Clic droit : sélectionner un step ; glisser : sélectionner une plage.\n"
+                "Clic droit sur la sélection : désélectionner et lire tout.\n"
+                "Clic gauche : proposer l'export du step ou de la plage sélectionnée."
+            )
         self.widget.pattern_table.setFixedHeight(116 if self.integrated else PATTERN_TABLE_HEIGHT)
         self.widget.pattern_table.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded

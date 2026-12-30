@@ -63,8 +63,12 @@ class PatternHeaderSelector(QObject):
         self._current_step: int | None = None
         self._dragged = False
         self._pressed_selected = False
+        self._pressed_button = None
+        self._press_pos = None
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 (API Qt)
+        if isinstance(self._controller.widget.pattern_table, IntegratedPatternTable):
+            return self._integrated_event(event)
         kind = event.type()
         if kind == QEvent.Type.MouseButtonPress:
             if event.button() == Qt.MouseButton.RightButton:
@@ -108,6 +112,55 @@ class PatternHeaderSelector(QObject):
                 self._controller._commit_selection_range(anchor, step, dragged=dragged)
             return True
 
+        return False
+
+    def _integrated_event(self, event) -> bool:
+        """Right click/drag selects; left click offers explicit export only."""
+        kind = event.type()
+        if kind == QEvent.Type.ContextMenu:
+            return True
+        if kind == QEvent.Type.MouseButtonPress:
+            button = event.button()
+            if button not in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
+                return False
+            step = self._step_at(event)
+            if step is None: return False
+            self._pressed_button = button
+            self._press_pos = event.position().toPoint()
+            self._anchor_step = self._current_step = step
+            self._dragged = False
+            selected = self._controller.widget._pattern_loop_range
+            self._pressed_selected = selected is not None and selected[0] <= step <= selected[1]
+            if button == Qt.MouseButton.RightButton and not self._pressed_selected:
+                self._controller._preview_selection_range(step, step)
+            return True
+        if kind == QEvent.Type.MouseMove and self._pressed_button is not None:
+            step = self._step_at(event)
+            distance = (event.position().toPoint() - self._press_pos).manhattanLength()
+            if (step is not None and step != self._anchor_step) or distance >= QApplication.startDragDistance():
+                self._dragged = True
+            if self._pressed_button == Qt.MouseButton.RightButton and step is not None and step != self._current_step:
+                self._current_step = step
+                self._controller._preview_selection_range(self._anchor_step, step)
+            return True
+        if kind == QEvent.Type.MouseButtonRelease and event.button() == self._pressed_button:
+            step = self._step_at(event)
+            anchor = self._anchor_step
+            distance = (event.position().toPoint() - self._press_pos).manhattanLength()
+            dragged = self._dragged or distance >= QApplication.startDragDistance() or (step is not None and step != anchor)
+            button, selected = self._pressed_button, self._pressed_selected
+            final_step = step or self._current_step or anchor
+            self._pressed_button = self._press_pos = None
+            self._anchor_step = self._current_step = None
+            self._dragged = self._pressed_selected = False
+            if button == Qt.MouseButton.LeftButton:
+                if not dragged and step is not None:
+                    self._controller._open_loop_export_menu(event, step=step)
+            elif selected and not dragged and final_step == anchor:
+                self._controller._clear_loop_selection()
+            else:
+                self._controller._select_loop_range(anchor, final_step)
+            return True
         return False
 
     def _step_at(self, event) -> int | None:
@@ -757,14 +810,50 @@ class BreakGeneratorPatternController:
             return int(fallback_step), int(fallback_step)
         return None
 
-    def _open_loop_export_menu(self, event) -> None:
+    def _select_loop_range(self, anchor_step: int, step: int) -> None:
+        start_step, end_step = sorted((int(anchor_step), int(step)))
+        self._preview_selection_range(start_step, end_step)
+        request = {"kind":"loop_range", "start_step":start_step, "end_step":end_step}
+        if self.widget._render_busy and self.widget._render_request_mode in ("preview", "live_preview"):
+            # The worker renders the whole pattern, so a newer selection can
+            # safely replace the requested excerpt without a second render.
+            self.widget._preview_request = request
+        else:
+            self.widget._preview_pattern_loop_range(start_step, end_step)
+
+    def _clear_loop_selection(self) -> None:
+        self.widget._pattern_loop_range = None
+        self.widget._pattern_loop_anchor_step = None
+        self._refresh_pattern_visual_state(self.widget._generated_pattern)
+        self._refresh_pattern_interaction_label(step_count=self.widget.pattern_table.columnCount())
+        # _preview_pattern() is a transport toggle/no-op when already playing.
+        # Explicitly request full pattern instead so clearing a loop expands it.
+        request = {"kind": "full"}
+        if self.widget._render_busy and self.widget._render_request_mode in ("preview", "live_preview"):
+            self.widget._preview_request = request
+        else:
+            self.widget.playback._queue_preview_request(request)
+
+    def _open_loop_export_menu(self, event, *, step: int | None = None) -> None:
         step_range = self.widget._pattern_loop_range
+        if step is not None and (step_range is None or not step_range[0] <= step <= step_range[1]):
+            step_range = (step, step)
         if step_range is None or self.widget._generated_pattern is None:
             return
+        first, last = step_range
         menu = QMenu(self.widget.pattern_table)
-        action = menu.addAction("Exporter la boucle en artefact")
+        label = f"Exporter le step {first} en artefact" if first == last else f"Exporter la boucle ({first}-{last}) en artefact"
+        action = menu.addAction(label)
         action.setEnabled(not self.widget._pattern_dirty and not self.widget._render_busy)
-        action.triggered.connect(lambda _checked=False: self.widget._render_range_artifact(*step_range))
+        action.triggered.connect(lambda _checked=False: self.widget._render_range_artifact(first,last))
+        # Preserve the old range actions now that right click selects the loop.
+        menu.addSeparator()
+        locked = all(n in self.widget._pattern_locked_steps for n in range(first,last+1))
+        anchored = any(n in self.widget._pattern_step_anchors for n in range(first,last+1))
+        lock = menu.addAction("Déverrouiller ces steps" if locked else "Verrouiller ces steps")
+        lock.triggered.connect(lambda _checked=False: self._set_range_locked(first,last,not locked))
+        anchor = menu.addAction("Retirer les ancres" if anchored else "Ancrer ces steps sur leur type")
+        anchor.triggered.connect(lambda _checked=False: self._set_range_anchored(first,last,not anchored))
         menu.aboutToHide.connect(menu.deleteLater)
         menu.popup(event.globalPosition().toPoint() if hasattr(event, "globalPosition") else event.globalPos())
 
