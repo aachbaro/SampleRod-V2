@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import tempfile
 import uuid
@@ -83,6 +84,8 @@ class BreakGeneratorPlaybackController:
 
         preview_signature = self._current_preview_signature()
         self.widget._preview_request = dict(request)
+        player = self.widget.app_context.audio_player
+        self.widget._preview_request_owner = (player.current_sample_id, player.current_sample_path)
         if (
             preview_signature is not None
             and preview_signature == self.widget._preview_signature
@@ -113,6 +116,7 @@ class BreakGeneratorPlaybackController:
     def _start_requested_preview(self, path: str, duration_s: float) -> str:
         request = dict(self.widget._preview_request or {"kind": "full"})
         self.widget._preview_request = None
+        self.widget._preview_request_owner = None
         # Memorise ce qui joue : un changement de BPM en cours de lecture doit
         # pouvoir relancer exactement le meme extrait au nouveau tempo.
         self.widget._active_preview_request = dict(request)
@@ -125,44 +129,142 @@ class BreakGeneratorPlaybackController:
     # artefact » produirait. On re-rend donc au nouveau tempo, en laissant la
     # boucle en cours tourner jusqu'a ce que le nouveau clip soit pret.
     # ---------------------------------------------------------------------- #
+    def _is_live_loop(self) -> bool:
+        return bool(self.widget._active_preview_looping and self._is_preview_playing())
+
     def _schedule_live_bpm_refresh(self) -> None:
-        """Arme le re-rendu differe si (et seulement si) un preview tourne."""
-        if not self._is_preview_playing():
+        """Coalesce rapid changes; a stopped preview never starts by itself."""
+        if not self._is_live_loop() or self.widget._generated_pattern is None:
             return
-        if self.widget._generated_pattern is None or self.widget._pattern_dirty:
+        if self.widget._pattern_dirty:
             return
+        self.widget._live_bpm_pending = True
         self.widget._live_bpm_timer.start()
 
+    def _normalized_live_request(self) -> dict[str, Any]:
+        request = dict(self.widget._active_preview_request or {"kind": "full"})
+        steps = max(1, int(getattr(self.widget._generated_pattern, "step_count", 1) or 1))
+        for key in ("start_step", "end_step", "step_index"):
+            if key in request:
+                request[key] = max(1, min(steps, int(request[key])))
+        return request
+
     def _apply_live_bpm(self) -> None:
-        """Relance le rendu du preview au BPM courant, sans couper le son."""
-        if not self._is_preview_playing():
+        """Render the latest desired version while the old loop remains live."""
+        self.widget._live_bpm_timer.stop()
+        if not self._is_live_loop() or self.widget._generated_pattern is None or self.widget._analysis_result is None:
             self.widget._live_bpm_pending = False
             return
-        if self.widget._generated_pattern is None or self.widget._analysis_result is None:
-            self.widget._live_bpm_pending = False
-            return
-        if self.widget._render_busy:
-            # Un rendu occupe le service (preview precedent ou artefact) :
-            # on repassera a sa fin plutot que d'empiler les workers.
+        if self.widget._render_busy or self.widget._generation_busy:
             self.widget._live_bpm_pending = True
             return
-
+        if self.widget._pattern_dirty:
+            self.widget._live_bpm_pending = False
+            return
+        signature = self._current_preview_signature()
+        if signature == self.widget._active_preview_signature:
+            self.widget._live_bpm_pending = False
+            return
         self.widget._live_bpm_pending = False
-        self.widget._preview_request = dict(
-            self.widget._active_preview_request or {"kind": "full"}
-        )
-        self.widget._render_request_mode = "preview"
-        self.widget._render_requested_signature = self.widget._current_preview_signature()
+        self.widget._preview_request = self._normalized_live_request()
+        self.widget._render_request_mode = "live_preview"
+        self.widget._render_requested_signature = signature
         self.widget._service.render_break_pattern(
-            self.widget._analysis_result,
-            self.widget._generated_pattern,
+            self.widget._analysis_result, self.widget._generated_pattern,
             target_bpm=float(self.widget.target_bpm_spin.value()),
             gate=max(0.05, float(self.widget.gate_slider.value()) / 100.0),
             mono_choke=bool(self.widget.mono_choke_check.isChecked()),
-            tail_mode=str(
-                self.widget.tail_mode_combo.currentData() or DEFAULT_PATTERN_TAIL_MODE
-            ),
+            tail_mode=str(self.widget.tail_mode_combo.currentData() or DEFAULT_PATTERN_TAIL_MODE),
         )
+
+    @staticmethod
+    def _mapped_phase(old_phase_s: float, old_bpm: float, new_bpm: float, new_duration_s: float) -> float:
+        if min(old_bpm, new_bpm, new_duration_s) <= 0:
+            return 0.0
+        # Convert elapsed musical beats, not fractional file length: changing
+        # bars or selecting a shorter range must preserve the beat position.
+        return (max(0.0, old_phase_s) * old_bpm / new_bpm) % new_duration_s
+
+    def _active_phase_seconds(self) -> float | None:
+        if not self._is_preview_playing():
+            return None
+        try:
+            import pygame
+            pos_ms = pygame.mixer.music.get_pos()
+        except Exception:
+            return None
+        if pos_ms is None or pos_ms < 0:
+            return None
+        elapsed = float(pos_ms) / 1000.0 + self.widget._active_preview_phase_origin
+        duration = self.widget._active_preview_clip_duration
+        if self.widget._active_preview_looping and duration > 0:
+            elapsed %= duration
+        return elapsed
+
+    @staticmethod
+    def _rotated_wav(data, sample_rate: int, offset_frames: int):
+        """A real PCM loop with its origin rotated to a musical phase.
+
+        Write the two halves directly into a memory file: no temporary disk
+        download, no resampling/pitch change, no extra array copy.
+        """
+        buffer = io.BytesIO()
+        with sf.SoundFile(buffer, mode="w", samplerate=int(sample_rate), channels=data.shape[1],
+                          format="WAV", subtype="PCM_16") as out:
+            out.write(data[offset_frames:])
+            if offset_frames:
+                out.write(data[:offset_frames])
+        buffer.seek(0)
+        return buffer
+
+    def _swap_live_preview(self, path: str, duration_s: float) -> str:
+        """Switch to a rendered version at the current musical phase.
+
+        SDL music owns a single stream. Prepare the replacement completely
+        before loading it, then use a tiny one-time fade-in to limit the cut.
+        This preserves phase with minimal handover delay; it is not a true
+        sample-accurate simultaneous-stream crossfade.
+        """
+        if not self._is_live_loop():
+            self.widget._preview_request = None
+            return ""
+        request = dict(self.widget._preview_request or self._normalized_live_request())
+        self.widget._preview_request = None
+        kind = request.get("kind", "full")
+        try:
+            if kind != "full":
+                segment = self._build_segment_from_request(path, duration_s, request, suffix="live")
+                if segment is None:
+                    return "Impossible de remplacer la boucle : le break actuel continue."
+                path, duration_s = segment
+            data, sr = sf.read(path, always_2d=True, dtype="float32")
+            if len(data) == 0 or sr <= 0:
+                return "Rendu vide : le break actuel continue."
+            duration_s = float(len(data) / sr)
+            # Read elapsed playback as late as possible, after file extraction.
+            old_phase = self._active_phase_seconds()
+            if old_phase is None:
+                return ""
+            new_bpm = float(self.widget.target_bpm_spin.value())
+            old_bpm = self.widget._active_preview_bpm or new_bpm
+            target = self._mapped_phase(old_phase, old_bpm, new_bpm, duration_s)
+            offset = int(round(target * sr)) % len(data)
+            buffer = self._rotated_wav(data, sr, offset)
+            # Check ownership immediately before touching the one shared stream.
+            if not self._is_live_loop():
+                return ""
+            player = self.widget.app_context.audio_player
+            sid = self._preview_sample_id_for_path(path)
+            player.set_up_audio_buffer(sid, path, duration_s, buffer)
+            import pygame
+            pygame.mixer.music.play(-1, 0, fade_ms=5)
+            player.is_paused = False
+            player.is_playing = True
+            self._remember_active_clip(path, duration_s, loop=True, request=request,
+                                       bpm=new_bpm, phase_origin=float(offset)/sr)
+            return f"Break actualisé à {new_bpm:.1f} BPM · position conservée."
+        except (OSError, RuntimeError, ValueError, AttributeError) as exc:
+            return f"Transition impossible : {exc}"
 
     # ---------------------------------------------------------------------- #
     # Playhead facon sequenceur
@@ -184,34 +286,27 @@ class BreakGeneratorPlaybackController:
         """Numero de step actuellement joue, ou None si rien ne tourne."""
         if not self._is_preview_playing():
             return None
-        try:
-            import pygame
-
-            position_ms = pygame.mixer.music.get_pos()
-        except Exception:
+        elapsed_s = self._active_phase_seconds()
+        if elapsed_s is None:
             return None
-        if position_ms is None or position_ms < 0:
-            return None
-
-        target_bpm = max(1.0, float(self.widget.target_bpm_spin.value() or 1.0))
+        target_bpm = max(1.0, float(self.widget._active_preview_bpm or self.widget.target_bpm_spin.value() or 1.0))
         step_duration_s = (60.0 / target_bpm) / 4.0
         if step_duration_s <= 0.0:
             return None
-
-        elapsed_s = float(position_ms) / 1000.0
-        # get_pos() ne repart pas de zero a chaque tour de boucle.
-        clip_duration_s = float(self.widget._active_preview_clip_duration or 0.0)
-        if clip_duration_s > 0.0:
-            elapsed_s = elapsed_s % clip_duration_s
 
         offset = int(elapsed_s / step_duration_s)
         step = self._playhead_origin_step() + offset
 
         step_count = int(
-            getattr(self.widget._generated_pattern, "step_count", 0) or 0
+            self.widget._active_preview_step_count or getattr(self.widget._generated_pattern, "step_count", 0) or 0
         )
+        request = self.widget._active_preview_request or {}
+        if request.get("kind") == "loop_range":
+            step_count = min(step_count, int(request.get("end_step", step_count)))
+        elif request.get("kind") == "step_hit":
+            step_count = int(request.get("step_index", step_count))
         if step_count > 0 and step > step_count:
-            return None
+            return step_count
         return step
 
     def _refresh_playhead(self) -> None:
@@ -221,8 +316,10 @@ class BreakGeneratorPlaybackController:
         """Rejoue la derniere demande de BPM arrivee pendant un rendu."""
         if not self.widget._live_bpm_pending:
             return
-        self.widget._live_bpm_pending = False
-        self._schedule_live_bpm_refresh()
+        if not self._is_live_loop():
+            self.widget._live_bpm_pending = False
+            return
+        self.widget._live_bpm_timer.start()
 
     def _execute_preview_request(
         self,
@@ -322,8 +419,9 @@ class BreakGeneratorPlaybackController:
         request: dict[str, Any],
         *,
         suffix: str,
+        pattern=None, target_bpm=None,
     ) -> tuple[str, float] | None:
-        bounds = self._segment_bounds_for_request(request, duration_s)
+        bounds = self._segment_bounds_for_request(request, duration_s, pattern=pattern, target_bpm=target_bpm)
         if bounds is None:
             return None
         start_s, end_s = bounds
@@ -333,8 +431,9 @@ class BreakGeneratorPlaybackController:
         self,
         request: dict[str, Any],
         duration_s: float,
+        *, pattern=None, target_bpm=None,
     ) -> tuple[float, float] | None:
-        pattern = self.widget._generated_pattern
+        pattern = pattern if pattern is not None else self.widget._generated_pattern
         if pattern is None:
             return None
 
@@ -344,28 +443,28 @@ class BreakGeneratorPlaybackController:
 
         total_duration_s = max(
             float(duration_s or 0.0),
-            self._pattern_step_start_seconds(step_count + 1),
+            self._pattern_step_start_seconds(step_count + 1, pattern=pattern,target_bpm=target_bpm),
         )
         kind = str(request.get("kind") or "full")
 
         if kind == "from_step":
             step_index = int(request.get("step_index") or 1)
-            start_s = self._pattern_step_start_seconds(step_index)
+            start_s = self._pattern_step_start_seconds(step_index, pattern=pattern,target_bpm=target_bpm)
             end_s = total_duration_s
             return self._sanitize_segment_bounds(start_s, end_s, total_duration_s)
 
         if kind == "step_hit":
             step_index = int(request.get("step_index") or 1)
-            start_s = self._pattern_step_start_seconds(step_index)
-            end_s = self._pattern_step_start_seconds(step_index + 1)
+            start_s = self._pattern_step_start_seconds(step_index, pattern=pattern,target_bpm=target_bpm)
+            end_s = self._pattern_step_start_seconds(step_index + 1, pattern=pattern,target_bpm=target_bpm)
             return self._sanitize_segment_bounds(start_s, end_s, total_duration_s)
 
         if kind == "loop_range":
             start_step = int(request.get("start_step") or 1)
             end_step = int(request.get("end_step") or start_step)
-            start_s = self._pattern_step_start_seconds(start_step)
+            start_s = self._pattern_step_start_seconds(start_step, pattern=pattern,target_bpm=target_bpm)
             end_s = (
-                self._pattern_step_start_seconds(end_step + 1)
+                self._pattern_step_start_seconds(end_step + 1, pattern=pattern,target_bpm=target_bpm)
                 if end_step < step_count
                 else total_duration_s
             )
@@ -388,11 +487,11 @@ class BreakGeneratorPlaybackController:
             return None
         return start, end
 
-    def _pattern_step_start_seconds(self, step_index: int) -> float:
-        pattern = self.widget._generated_pattern
+    def _pattern_step_start_seconds(self, step_index: int, *, pattern=None, target_bpm=None) -> float:
+        pattern = pattern if pattern is not None else self.widget._generated_pattern
         if pattern is None:
             return 0.0
-        target_bpm = max(1.0, float(self.widget.target_bpm_spin.value() or 1.0))
+        target_bpm = max(1.0, float(target_bpm or self.widget.target_bpm_spin.value() or 1.0))
         step_duration_s = (60.0 / target_bpm) / 4.0
         zero_based = max(0, int(step_index) - 1)
         preview_start_s = float(zero_based) * float(step_duration_s)
@@ -451,7 +550,14 @@ class BreakGeneratorPlaybackController:
         player = self.widget.app_context.audio_player
         current = os.path.normcase(os.path.normpath(player.current_sample_path or ""))
         target = os.path.normcase(os.path.normpath(self.widget._active_preview_path))
-        return bool(player.is_playing and not player.is_paused and current == target)
+        if not (player.is_playing and not player.is_paused and current == target and
+                player.current_sample_id == self.widget._preview_sample_id):
+            return False
+        try:
+            import pygame
+            return pygame.mixer.music.get_pos() >= 0
+        except Exception:
+            return False
 
     def _start_preview_clip(self, path: str, duration_s: float, *, loop: bool) -> None:
         if not path or not os.path.isfile(path):
@@ -473,13 +579,22 @@ class BreakGeneratorPlaybackController:
         pygame.mixer.music.play(-1 if loop else 0, 0)
         player.is_paused = False
         player.is_playing = True
-        self.widget._preview_sample_id = sid
+        self._remember_active_clip(path, duration_s, loop=loop,
+                                   request=self.widget._active_preview_request or {"kind": "full"},
+                                   bpm=float(self.widget.target_bpm_spin.value()), phase_origin=0.0)
+
+    def _remember_active_clip(self, path, duration_s, *, loop, request, bpm, phase_origin):
+        self.widget._preview_sample_id = self._preview_sample_id_for_path(path)
         self.widget._active_preview_path = path
         self.widget._active_preview_looping = bool(loop)
-        # Duree du clip reellement joue : sert a replier get_pos() sur la
-        # boucle pour situer le playhead.
+        self.widget._active_preview_request = dict(request)
         self.widget._active_preview_clip_duration = float(duration_s or 0.0)
+        self.widget._active_preview_bpm = float(bpm)
+        self.widget._active_preview_phase_origin = float(phase_origin)
+        self.widget._active_preview_step_count = int(getattr(self.widget._generated_pattern, "step_count", 0) or 0)
+        self.widget._active_preview_signature = self._current_preview_signature()
         self.widget._playhead_timer.start()
+        self._refresh_playhead()
         if hasattr(self.widget, "stop_button"):
             self._refresh_preview_button()
 
@@ -487,9 +602,10 @@ class BreakGeneratorPlaybackController:
         self._start_preview_clip(path, duration_s, loop=True)
 
     def _stop_preview(self) -> None:
-        if hasattr(self.widget, "stop_button") and self.widget._render_request_mode == "preview":
+        if hasattr(self.widget, "stop_button") and self.widget._render_request_mode in ("preview", "live_preview"):
             self.widget._render_request_mode = "preview_cancelled"
             self.widget._preview_request = None
+            self.widget._preview_request_owner = None
             self.widget._live_bpm_timer.stop()
             self.widget._live_bpm_pending = False
         if not self.widget._active_preview_path:
@@ -499,7 +615,7 @@ class BreakGeneratorPlaybackController:
         player = self.widget.app_context.audio_player
         current = os.path.normcase(os.path.normpath(player.current_sample_path or ""))
         target = os.path.normcase(os.path.normpath(self.widget._active_preview_path))
-        if current == target or player.current_sample_id == self.widget._preview_sample_id:
+        if current == target and player.current_sample_id == self.widget._preview_sample_id:
             try:
                 player.clear_audio()
             except Exception:
@@ -509,6 +625,10 @@ class BreakGeneratorPlaybackController:
         self.widget._active_preview_looping = False
         self.widget._active_preview_request = None
         self.widget._active_preview_clip_duration = 0.0
+        self.widget._active_preview_bpm = 0.0
+        self.widget._active_preview_phase_origin = 0.0
+        self.widget._active_preview_step_count = 0
+        self.widget._active_preview_signature = None
         self.widget._live_bpm_pending = False
         self.widget._live_bpm_timer.stop()
         self.widget._playhead_timer.stop()
@@ -557,7 +677,8 @@ class BreakGeneratorPlaybackController:
         self.widget._preview_signature = None
         self.widget._preview_temp_path = ""
         self.widget._preview_duration_s = 0.0
-        self.widget._preview_request = None
+        if self.widget._render_request_mode not in ("preview", "live_preview"):
+            self.widget._preview_request = None
         waveform = getattr(self.widget, "rendered_waveform", None)
-        if waveform is not None:
+        if waveform is not None and not self._is_live_loop():
             waveform.clear()

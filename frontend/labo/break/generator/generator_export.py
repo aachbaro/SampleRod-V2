@@ -31,11 +31,10 @@ class BreakGeneratorExportController:
             return
         if self.widget._render_busy or self.widget._analysis_result is None:
             return
-        # L'artefact prime : on annule un eventuel re-rendu de preview arme par
-        # un changement de BPM, sinon il repasserait derriere et relancerait un
-        # worker pour rien.
+        # L'artefact prime. Si le tempo souhaite differe encore du tempo
+        # entendu, reprendre la mise a jour live apres l'export.
         self.widget._live_bpm_timer.stop()
-        self.widget._live_bpm_pending = False
+        self.widget._live_bpm_pending = bool(self.widget.playback._is_live_loop() and self.widget._active_preview_signature != self.widget._current_preview_signature())
         self.widget._render_request_mode = "artifact"
         self.widget._render_requested_signature = self.widget._current_preview_signature()
         self.widget._service.render_break_pattern(
@@ -66,7 +65,7 @@ class BreakGeneratorExportController:
         if self.widget._render_busy or self.widget._analysis_result is None:
             return
         self.widget._live_bpm_timer.stop()
-        self.widget._live_bpm_pending = False
+        self.widget._live_bpm_pending = bool(self.widget.playback._is_live_loop() and self.widget._active_preview_signature != self.widget._current_preview_signature())
         self.widget._artifact_range = (int(start_step), int(end_step))
         self.widget._render_request_mode = "artifact_range"
         self.widget._render_requested_signature = self.widget._current_preview_signature()
@@ -91,6 +90,7 @@ class BreakGeneratorExportController:
             float(payload.duration_s or 0.0),
             {"kind": "loop_range", "start_step": start_step, "end_step": end_step},
             suffix=f"range_{start_step}_{end_step}",
+            pattern=payload.pattern, target_bpm=payload.target_bpm,
         )
         if segment is None:
             self.widget.statusChanged.emit(
@@ -141,6 +141,7 @@ class BreakGeneratorExportController:
             return
         self.widget._render_requested_signature = None
         self.widget._render_busy = False
+        mode = self.widget._render_request_mode
         current = signature == self.widget._current_preview_signature() and not self.widget._pattern_dirty
         if self.widget._render_request_mode == "waveform" and (self.widget._pattern_dirty or self.widget._visual_render_signature != self.widget._current_preview_signature()):
             self.widget._render_request_mode = None
@@ -161,12 +162,33 @@ class BreakGeneratorExportController:
         if self.widget._render_request_mode == "waveform":
             self.widget._visual_render_signature = None
             self.widget.statusChanged.emit("Forme d’onde du break prête.")
-        elif self.widget._render_request_mode == "preview":
-            message = self.widget._start_requested_preview(
-                payload.temp_path,
-                float(payload.duration_s or 0.0),
-            )
-            self.widget.statusChanged.emit(message)
+        elif mode == "live_preview":
+            if current and not self.widget._generation_busy:
+                message = self.widget.playback._swap_live_preview(payload.temp_path, float(payload.duration_s or 0.0))
+                if message:
+                    self.widget.statusChanged.emit(message)
+            elif self.widget.playback._is_live_loop():
+                # Drop the obsolete intermediate render; the old clip is still
+                # audible. Render only the last requested tempo/pattern next.
+                self.widget._live_bpm_pending = True
+            self.widget._preview_request = None
+        elif mode == "preview":
+            player = self.widget.app_context.audio_player
+            owner = getattr(self.widget, "_preview_request_owner", None)
+            current_owner = (player.current_sample_id, player.current_sample_path)
+            if owner is not None and owner != current_owner and player.is_playing:
+                # A different tool started playback while this preview ran.
+                self.widget._preview_request = None
+                self.widget._preview_request_owner = None
+            elif current:
+                message = self.widget._start_requested_preview(payload.temp_path, float(payload.duration_s or 0.0))
+                if message:
+                    self.widget.statusChanged.emit(message)
+            elif self.widget._preview_request and not self.widget._pattern_dirty:
+                request = dict(self.widget._preview_request)
+                self.widget._render_request_mode = None
+                self.widget.playback._queue_preview_request(request)
+                return
         elif self.widget._render_request_mode == "preview_cancelled":
             pass  # Keep a reusable cache, never start stopped playback.
         elif self.widget._render_request_mode == "artifact_range":
@@ -195,9 +217,12 @@ class BreakGeneratorExportController:
             self.widget.artifactCreated.emit(artifact)
             self.widget.statusChanged.emit(f"Artefact genere: {payload.display_name}")
         self.widget._render_request_mode = None
+        self.widget._refresh_actions()
         # Un BPM a bouge pendant ce rendu : on rattrape maintenant que le
         # service est libre.
         self.widget._resume_pending_live_bpm()
+        if mode in ("live_preview", "preview_cancelled") and not current and not self.widget.playback._is_live_loop() and hasattr(self.widget, "rendered_waveform"):
+            self.widget._render_generated_waveform()
 
     def _on_pattern_render_failed(self, source_path: str, message: str) -> None:
         if (source_path and not self.widget._matches_path(source_path)) or self.widget._render_request_mode is None:
@@ -205,11 +230,14 @@ class BreakGeneratorExportController:
         if self.widget._render_request_mode == "waveform":
             self.widget._visual_render_signature = None
             self.widget.rendered_waveform.clear("Rendu indisponible : réessayez.")
+        failed_signature = self.widget._render_requested_signature
         self.widget._render_busy = False
         self.widget._render_request_mode = None
         self.widget._render_requested_signature = None
         self.widget._preview_request = None
+        self.widget._preview_request_owner = None
         self.widget._artifact_range = None
-        self.widget._live_bpm_pending = False
+        self.widget._live_bpm_pending = bool(self.widget.playback._is_live_loop() and failed_signature != self.widget._current_preview_signature())
         self.widget._refresh_actions()
         self.widget.statusChanged.emit(f"Rendu impossible: {message}")
+        self.widget._resume_pending_live_bpm()

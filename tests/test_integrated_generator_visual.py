@@ -61,14 +61,9 @@ def child():
     # Native pygame dummy output, isolated synthetic file only.
     import pygame
     pygame.mixer.init()
-    class Player:
-        current_sample_path = ""; is_playing = False; is_paused = False; current_sample_id = None
-        def clear_audio(self,*_,**__):
-            pygame.mixer.music.stop(); self.is_playing = False; self.current_sample_path = ""
-        def set_up_audio(self, sid, path, duration):
-            assert Path(path).resolve().is_relative_to(root)
-            pygame.mixer.music.load(path); self.current_sample_id = sid; self.current_sample_path = path
-    ctx = SimpleNamespace(audio_player=Player()); service = DrumAnalysisService(ctx)
+    from backend.models.AppContext import AudioPlayer
+    player = AudioPlayer()
+    ctx = SimpleNamespace(audio_player=player); service = DrumAnalysisService(ctx)
     # Real native Break parent matters: its medium-grey surface previously
     # leaked through the transparent generator and exposed square QSS edges.
     ctx.drum_analysis = service
@@ -145,6 +140,70 @@ def child():
         assert panel._active_preview_request == {"kind":"loop_range", "start_step":2, "end_step":4}, diagnostics
         assert panel._active_preview_path and panel._is_preview_playing()
         assert panel.preview_button.isChecked() and panel.stop_button.isEnabled()
+        # Real async service + real SDL dummy player: old preview continues
+        # while rendering, the replacement rotates the true rendered PCM to
+        # the previous musical position (not the beginning).
+        from PySide6.QtCore import QEventLoop, QTimer
+        from unittest.mock import patch
+        import io
+        def until(predicate, description, ms=15000):
+            if predicate(): return
+            loop = QEventLoop(); poll = QTimer(); timeout = QTimer()
+            timeout.setSingleShot(True)
+            poll.timeout.connect(lambda: loop.quit() if predicate() else None)
+            timeout.timeout.connect(loop.quit); poll.start(20); timeout.start(ms)
+            loop.exec(); poll.stop(); timeout.stop()
+            assert predicate(), (description, diagnostics[-8:])
+        previous_path = panel._active_preview_path
+        previous_seed = panel._generated_pattern.seed
+        original_audio = path.read_bytes()
+        old_bpm = panel._active_preview_bpm
+        with patch.object(panel.playback, "_mapped_phase", wraps=panel.playback._mapped_phase) as mapping:
+            panel.target_bpm_spin.setValue(156.)
+            panel._apply_live_bpm()
+            assert panel._render_busy and panel._is_preview_playing()
+            assert panel._active_preview_path == previous_path and panel._active_preview_bpm == old_bpm
+            # New BPM and Generate while the first live render is still queued.
+            panel.target_bpm_spin.setValue(164.)
+            assert panel.generate_button.isEnabled()
+            panel.generate_button.click()
+            assert panel._is_preview_playing() and panel._active_preview_path == previous_path
+            until(lambda: panel._generated_pattern.seed != previous_seed and panel._active_preview_bpm == 164.
+                  and panel._active_preview_signature[1] == panel._generated_pattern.seed, "coalesced live swap")
+            assert mapping.call_count == 1, mapping.call_args_list
+            args = mapping.call_args.args
+            expected = panel.playback._mapped_phase(*args)
+            assert abs(panel._active_preview_phase_origin - expected) < .001
+        assert panel._active_preview_request == {"kind":"loop_range", "start_step":2,"end_step":4}
+        assert panel._is_preview_playing() and pygame.mixer.music.get_busy()
+        rotated, rate = sf.read(io.BytesIO(player._memory_audio.getvalue()), always_2d=True, dtype="float32")
+        canonical, canonical_rate = sf.read(panel._active_preview_path, always_2d=True, dtype="float32")
+        offset = int(round(panel._active_preview_phase_origin * rate)) % len(canonical)
+        assert rate == canonical_rate and len(rotated) == len(canonical)
+        np.testing.assert_allclose(rotated, np.concatenate((canonical[offset:], canonical[:offset])), atol=1/32768)
+        assert path.read_bytes() == original_audio and not artifacts
+        assert 2 <= panel.playback._current_playhead_step() <= 4
+        # A stopped late render must never restart the generator.
+        panel.target_bpm_spin.setValue(168.)
+        panel._apply_live_bpm(); assert panel._render_busy
+        panel.stop_button.click()
+        until(lambda: not panel._render_busy, "stopped render completion")
+        assert not panel._is_preview_playing() and not panel._active_preview_path
+        panel.preview_button.click()
+        until(lambda: panel._is_preview_playing(), "restart explicit preview")
+        # Another owner taking the shared player, even for the same path,
+        # must not be interrupted when a late live render finishes or Stop is pressed.
+        panel.target_bpm_spin.setValue(172.); panel._apply_live_bpm(); assert panel._render_busy
+        other_path = panel._active_preview_path
+        player.clear_audio(); player.set_up_audio(987654321, other_path, 1.)
+        pygame.mixer.music.play(-1,0); player.is_playing = True
+        until(lambda: not panel._render_busy, "other owner render completion")
+        assert player.current_sample_id == 987654321 and pygame.mixer.music.get_busy()
+        panel._stop_preview()
+        assert player.current_sample_id == 987654321 and pygame.mixer.music.get_busy()
+        player.clear_audio(); panel.preview_button.click()
+        until(lambda: panel._is_preview_playing(), "explicit preview after other owner")
+        assert panel._active_preview_bpm == 172.
         panel.stop_button.click(); assert not panel._active_preview_path
         assert not panel.preview_button.isChecked() and panel.preview_button.isEnabled() and not panel.stop_button.isEnabled()
         QTest.qWait(200)

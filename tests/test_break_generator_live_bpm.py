@@ -77,6 +77,7 @@ class LiveBpmTests(unittest.TestCase):
         self.panel._analysis_result = _Analysis()
         self.panel._pattern_dirty = False
         self._playing = True
+        self.panel._active_preview_looping = True
         self.panel.playback._is_preview_playing = lambda: self._playing
 
     # -- Armement du re-rendu ------------------------------------------------
@@ -101,7 +102,7 @@ class LiveBpmTests(unittest.TestCase):
         self.assertEqual(len(self.service.render_calls), 1)
         self.assertAlmostEqual(self.service.render_calls[0]["target_bpm"], 96.0)
         # Surtout pas un rendu d'artefact.
-        self.assertEqual(self.panel._render_request_mode, "preview")
+        self.assertEqual(self.panel._render_request_mode, "live_preview")
 
     def test_refresh_reissues_the_extract_currently_playing(self):
         # Une boucle sur une plage de steps doit revenir en boucle sur la
@@ -126,16 +127,29 @@ class LiveBpmTests(unittest.TestCase):
         self.panel._apply_live_bpm()
         self.panel._render_busy = False
         self.panel._resume_pending_live_bpm()
-        self.assertFalse(self.panel._live_bpm_pending)
+        self.assertTrue(self.panel._live_bpm_pending)
         self.assertTrue(self.panel._live_bpm_timer.isActive())
+        self.panel._apply_live_bpm()
+        self.assertFalse(self.panel._live_bpm_pending)
+
+    def test_phase_is_musical_beats_not_normalized_length(self):
+        mapped = self.panel.playback._mapped_phase
+        self.assertAlmostEqual(mapped(.75,120.,180.,2.),.5)
+        self.assertAlmostEqual(mapped(2.75,120.,180.,1.),5/6.)
+        self.assertEqual(mapped(.75,0.,180.,2.),0.)
+
+    def test_one_shot_does_not_schedule_a_live_loop(self):
+        self.panel._active_preview_looping = False
+        self.panel.target_bpm_spin.setValue(96.)
+        self.assertFalse(self.panel._live_bpm_timer.isActive())
 
     # -- Protection du rendu d'artefact --------------------------------------
-    def test_artifact_render_cancels_a_pending_live_refresh(self):
+    def test_artifact_render_defers_a_pending_live_refresh(self):
         self.panel.target_bpm_spin.setValue(96.0)
         self.panel._live_bpm_pending = True
         self.panel._render_pattern_artifact()
         self.assertFalse(self.panel._live_bpm_timer.isActive())
-        self.assertFalse(self.panel._live_bpm_pending)
+        self.assertTrue(self.panel._live_bpm_pending)
         self.assertEqual(self.panel._render_request_mode, "artifact")
 
     def test_artifact_render_uses_the_same_bpm_as_the_preview(self):

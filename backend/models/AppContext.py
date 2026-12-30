@@ -247,6 +247,7 @@ class AudioPlayer:
         # Etat lecture / pause
         self.is_playing = False
         self.is_paused = False
+        self._memory_audio = None
 
     def toggle_play(self, sample_id, file_path, sample_duration):
         """Joue, met en pause ou reprend un sample selon la situation.
@@ -325,8 +326,27 @@ class AudioPlayer:
         self.is_playing = False
         # Charge le fichier dans le mixer pygame
         pygame.mixer.music.load(self.current_sample_path)
+        self._memory_audio = None
         return self.current_sample_id
     
+    def set_up_audio_buffer(self, sample_id, file_path, sample_duration, wav_buffer):
+        """Load a prepared PCM WAV while retaining shared player ownership.
+
+        SDL_mixer cannot seek a WAV loop to an arbitrary beginning on all
+        platforms. The generator supplies a rotated loop in memory instead.
+        Keeping a reference is necessary for SDL's streaming decoder.
+        """
+        wav_buffer.seek(0)
+        pygame.mixer.music.load(wav_buffer, "wav")
+        self._memory_audio = wav_buffer
+        self.current_sample_id = sample_id
+        self.current_sample_path = file_path
+        self.current_sample_duration = sample_duration
+        self.last_set_pos = 0
+        self.is_playing = False
+        self.is_paused = False
+        return sample_id
+
     def clear_audio(self):
         """Stoppe la lecture et décharge le fichier pour libérer le lock Windows."""
         # 1) Stoppe la lecture
@@ -338,6 +358,8 @@ class AudioPlayer:
         except Exception:
             # si la version de pygame ne supporte pas unload(), on ignore
             pass
+
+        self._memory_audio = None
 
         # 3) Réinitialisation de l'état interne
         # Remise a zero de tous les champs de suivi

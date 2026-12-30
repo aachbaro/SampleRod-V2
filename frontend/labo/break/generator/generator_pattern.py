@@ -154,7 +154,8 @@ class BreakGeneratorPatternController:
         if self.widget._analysis_result is None:
             self.widget.statusChanged.emit("Analyse les hits avant de generer un break.")
             return
-        if self.widget._generation_busy or (self.widget._render_busy and hasattr(self.widget, "rendered_waveform")):
+        if self.widget._generation_busy or (self.widget._render_busy and isinstance(self.widget.pattern_table, IntegratedPatternTable)
+                and not (self.widget.playback._is_live_loop() and self.widget._render_request_mode in ("live_preview", "waveform"))):
             return
         target_step_count = max(16, int(self.widget.bars_spin.value()) * 16)
         params = self._pattern_params_payload()
@@ -444,7 +445,8 @@ class BreakGeneratorPatternController:
         )
         has_pattern = self.widget._generated_pattern is not None
         can_use_pattern = has_pattern and not self.widget._pattern_dirty and not self.widget._render_busy
-        self.widget.generate_button.setEnabled(has_analysis and not self.widget._generation_busy and not (self.widget._render_busy and isinstance(self.widget.pattern_table, IntegratedPatternTable)))
+        live_generation = self.widget.playback._is_live_loop() and self.widget._render_request_mode in ("live_preview", "waveform")
+        self.widget.generate_button.setEnabled(has_analysis and not self.widget._generation_busy and not (self.widget._render_busy and isinstance(self.widget.pattern_table, IntegratedPatternTable) and not live_generation))
         self.widget.preview_button.setEnabled(
             (can_use_pattern and not self.widget._generation_busy) or self.widget._is_preview_playing()
         )
@@ -452,7 +454,7 @@ class BreakGeneratorPatternController:
         if hasattr(self.widget, "stop_button"):
             playing = self.widget._is_preview_playing()
             self.widget.preview_button.setChecked(playing)
-            self.widget.stop_button.setEnabled(playing or self.widget._render_request_mode == "preview")
+            self.widget.stop_button.setEnabled(playing or self.widget._render_request_mode in ("preview", "live_preview"))
             # IconButton's integrated paint uses a cached theme-coloured icon.
             # Recolour on actual state transitions, including disabled state.
             for button in (self.widget.preview_button, self.widget.stop_button):

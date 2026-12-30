@@ -84,6 +84,7 @@ class BreakGeneratorPanel(QWidget):
         self._active_preview_path = ""
         self._active_preview_looping = False
         self._preview_request: dict[str, Any] | None = None
+        self._preview_request_owner = None
         # Ce qui joue actuellement : sert a relancer le MEME extrait apres un
         # re-rendu declenche par un changement de BPM en cours de lecture.
         self._active_preview_request: dict[str, Any] | None = None
@@ -95,6 +96,10 @@ class BreakGeneratorPanel(QWidget):
         self._playhead_step: int | None = None
         self._playhead_backup: tuple[int, Any, Any] | None = None
         self._active_preview_clip_duration = 0.0
+        self._active_preview_bpm = 0.0
+        self._active_preview_phase_origin = 0.0
+        self._active_preview_step_count = 0
+        self._active_preview_signature = None
         self._pattern_step_anchors: dict[int, str] = {}
         self._pattern_locked_steps: set[int] = set()
         self._pattern_loop_range: tuple[int, int] | None = None
@@ -304,8 +309,11 @@ class BreakGeneratorPanel(QWidget):
 
     def _on_pattern_generated(self, payload: DrumGeneratedPatternResult) -> None:
         accepted = self.pattern._on_pattern_generated(payload)
-        if accepted and hasattr(self, "rendered_waveform"):
-            self._render_generated_waveform()
+        if accepted:
+            if self.playback._is_live_loop():
+                self._apply_live_bpm()
+            elif hasattr(self, "rendered_waveform"):
+                self._render_generated_waveform()
 
     def _render_generated_waveform(self):
         """Use the real background rendering service, never start playback or emit an artifact."""
@@ -330,6 +338,7 @@ class BreakGeneratorPanel(QWidget):
 
     def _on_pattern_generation_failed(self, source_path: str, message: str) -> None:
         self.pattern._on_pattern_generation_failed(source_path, message)
+        self._resume_pending_live_bpm()
 
     def _on_pattern_render_started(self, source_path: str) -> None:
         self.export._on_pattern_render_started(source_path)
