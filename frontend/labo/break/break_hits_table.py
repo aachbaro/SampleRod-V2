@@ -23,6 +23,7 @@ from shiboken6 import isValid
 from frontend.sample_gui.waveform.waveform_plot_helpers import ContextMenuLinearRegionItem
 
 from .hit_row import HIT_LABEL_COLOR, HIT_LABEL_SHORT, _HitRow
+from .hit_keyboard import keyboard_help_text, keyboard_help_detail
 
 
 class BreakHitsTableController:
@@ -130,6 +131,10 @@ class BreakHitsTableController:
         # Merely moving focus to a menu/row is silent; selecting or previewing
         # through Up/Down, row click, the play button or Space uses real audio.
         self.widget._selected_hit_index = hit_index
+        hint = getattr(self.widget, "_hit_shortcut_hint", None)
+        if hint is not None:
+            hint.setText(keyboard_help_text())
+            hint.setToolTip(keyboard_help_detail())
         for row in self.widget._hit_rows:
             row.set_selected(row.drum_slice.index == hit_index)
 
@@ -244,7 +249,8 @@ class BreakHitsTableController:
             self.widget.hits_vbox.insertWidget(self.widget.hits_vbox.count() - 1, row)
         hint = getattr(self.widget, "_hit_shortcut_hint", None)
         if hint is None and isinstance(self.widget.hits_container, QWidget):
-            hint = QLabel("↑ ↓  parcourir & écouter  ·  ← →  type  ·  A/Z/E/R  classe  ·  Espace  réécouter")
+            hint = QLabel(keyboard_help_text())
+            hint.setToolTip(keyboard_help_detail())
             hint.setObjectName("BreakHitTime")
             hint.setWordWrap(True)
             self.widget.hits_vbox.insertWidget(0, hint)

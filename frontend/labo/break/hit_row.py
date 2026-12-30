@@ -33,6 +33,9 @@ from PySide6.QtWidgets import (
 )
 
 from backend.services.drum_analysis_service import DrumSlice
+from frontend.ui import IconButton
+from .hit_keyboard import (hit_class_for_key, keyboard_top_row, keyboard_help_text,
+                           keyboard_help_detail, shortcut_for_class)
 
 MANUAL_HIT_LABEL_OPTIONS: tuple[str, ...] = (
     "kick", "kick_ghost", "snare", "snare_ghost",
@@ -55,13 +58,7 @@ HIT_LABEL_COLOR: dict[str, str] = {
 
 
 HIT_LABEL_DISPLAY = {key: key.replace("_", " ").title() for key in MANUAL_HIT_LABEL_OPTIONS}
-HIT_KEY_LABEL = {
-    Qt.Key.Key_A: "kick",
-    Qt.Key.Key_Z: "snare",
-    Qt.Key.Key_E: "closed_hat",
-    Qt.Key.Key_R: "snare_ghost",
-}
-_HIT_KEYS = {Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Space, *HIT_KEY_LABEL}
+_NAV_KEYS = {Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Space}
 _CLASS_STRIP_MIN_WIDTH = 740
 
 
@@ -87,7 +84,7 @@ class _HitRow(QFrame):
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setToolTip("↑ / ↓ : parcourir et écouter · ← / → : changer de type · A/Z/E/R : Kick/Snare/Closed Hat/Snare Ghost · Espace : réécouter")
+
 
         row = QHBoxLayout(self)
         row.setContentsMargins(8, 5, 8, 5)
@@ -155,7 +152,7 @@ class _HitRow(QFrame):
         # owning scroll area's horizontal-scroll policy cannot force a wide row.
         self._classes.hide()
 
-        self._play_button = QPushButton("▶")
+        self._play_button = IconButton("player-play", size="s", tooltip="Écouter le hit")
         self._play_button.setObjectName("BreakIconBtn")
         self._play_button.setFixedSize(28, 28)
         self._play_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -170,6 +167,19 @@ class _HitRow(QFrame):
         row.addWidget(self._classes)
         row.addWidget(self._play_button)
         self._refresh_classes()
+        self._refresh_keyboard_hints()
+
+    def _refresh_keyboard_hints(self):
+        row = keyboard_top_row()
+        if getattr(self, "_keyboard_hint_row", None) == row:
+            return
+        self._keyboard_hint_row = row
+        self.setToolTip(keyboard_help_text(row) + "\n" + keyboard_help_detail(row))
+        for label, button in self._class_buttons.items():
+            key = shortcut_for_class(label, row)
+            button.setToolTip(f"{HIT_LABEL_DISPLAY[label]} · {key}")
+            index = self.combo.findData(label)
+            self.combo.setItemData(index, f"{HIT_LABEL_DISPLAY[label]} · {key}", Qt.ItemDataRole.ToolTipRole)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -226,15 +236,18 @@ class _HitRow(QFrame):
 
     def focusInEvent(self, event):
         super().focusInEvent(event)
+        self._refresh_keyboard_hints()
         self.focused.emit(self.drum_slice.index)
 
     def _key_supported(self, event) -> bool:
-        return (event.key() in _HIT_KEYS and event.modifiers() in (
-            Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier))
+        if event.key() in _NAV_KEYS:
+            return event.modifiers() in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier)
+        return hit_class_for_key(event) is not None
 
     def _keyboard(self, event) -> bool:
         if not self._key_supported(event):
             return False
+        self._refresh_keyboard_hints()
         key = event.key()
         if key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
             self.moveRequested.emit(self.drum_slice.index, -1 if key == Qt.Key.Key_Up else 1)
@@ -248,7 +261,10 @@ class _HitRow(QFrame):
         elif key == Qt.Key.Key_Space:
             self._select_and_play()
         else:
-            self._on_radio(HIT_KEY_LABEL[key])
+            label = hit_class_for_key(event)
+            if label is None:
+                return False
+            self._on_radio(label)
         event.accept()
         return True
 
@@ -261,6 +277,7 @@ class _HitRow(QFrame):
     def eventFilter(self, watched, event):
         if watched is self.combo and not self.combo.view().isVisible():
             if event.type() == QEvent.Type.FocusIn:
+                self._refresh_keyboard_hints()
                 self.focused.emit(self.drum_slice.index)
             elif event.type() == QEvent.Type.ShortcutOverride and self._key_supported(event):
                 event.accept()

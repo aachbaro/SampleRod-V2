@@ -303,6 +303,15 @@ def child():
             assert ctx.drum_analysis.load_cached(a) is None
             # Restore test fixture for visual screenshot and restart checks.
             break_editor._apply_analysis_result(result, persist=False)
+            # Use real integrated hit rows, not a stand-alone shortcut test.
+            from importlib import import_module
+            keyboard = import_module("frontend.labo.break.hit_keyboard")
+            letters = keyboard.keyboard_top_row()
+            active_row = break_editor._hit_rows[-1]
+            QTest.keyClick(active_row, Qt.Key(ord(letters[-1])))
+            assert break_editor._analysis_result.slices[-1].label == "ride"
+            QTest.keyClick(active_row, Qt.Key(ord(letters[1])), Qt.KeyboardModifier.ShiftModifier)
+            assert break_editor._analysis_result.slices[-1].label == "perc"
             stem = ws.open_module("stems")
             assert stem is not None and not stem.service.is_available()
             assert stem.service._thread is None

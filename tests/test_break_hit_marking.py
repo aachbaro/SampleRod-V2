@@ -12,6 +12,7 @@ import pyqtgraph as pg
 import soundfile as sf
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtTest import QTest
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication
 
 from backend.services.drum_analysis_service import (
@@ -20,6 +21,7 @@ from backend.services.drum_analysis_service import (
 
 hit_row = importlib.import_module("frontend.labo.break.hit_row")
 HitRow = hit_row._HitRow
+hit_keyboard = importlib.import_module("frontend.labo.break.hit_keyboard")
 BreakWidget = importlib.import_module("frontend.labo.break.break_widget").BreakWidget
 
 
@@ -43,6 +45,11 @@ class RealBreakHitMarkingTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        # The original AZER navigation assertions are deterministic even if
+        # the machine running the suite has a different physical layout.
+        layout = patch.object(hit_keyboard, "_windows_row", return_value=hit_keyboard.AZERTY)
+        layout.start()
+        self.addCleanup(layout.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -96,6 +103,44 @@ class RealBreakHitMarkingTests(unittest.TestCase):
         )
         widget._rebuild_hits_table(self.result)
         return widget
+
+    def test_all_ten_physical_row_shortcuts_in_both_layouts(self):
+        for letters in (hit_keyboard.AZERTY, hit_keyboard.QWERTY):
+            with self.subTest(layout=letters), patch.object(hit_keyboard, "_windows_row", return_value=letters):
+                row = self._row()
+                for letter, expected in zip(letters, hit_keyboard.ROW_CLASSES):
+                    QTest.keyClick(row, Qt.Key(ord(letter)))
+                    self.assertEqual(row.get_label(), expected)
+                    self.assertIn(letter, row._class_buttons[expected].toolTip())
+                for letter, expected in zip(letters[:2], hit_keyboard.SHIFT_CLASSES):
+                    QTest.keyClick(row.combo, Qt.Key(ord(letter)), Qt.KeyboardModifier.ShiftModifier)
+                    self.assertEqual(row.get_label(), expected)
+                prior = row.get_label()
+                QTest.keyClick(row, Qt.Key(ord(letters[0])), Qt.KeyboardModifier.ControlModifier)
+                self.assertEqual(row.get_label(), prior)
+                self.assertIn(letters, row.toolTip())
+
+    def test_unavailable_native_layout_uses_locale_fallback(self):
+        from PySide6.QtCore import QLocale
+        for language, expected in ((QLocale.Language.French, hit_keyboard.AZERTY),
+                                   (QLocale.Language.English, hit_keyboard.QWERTY)):
+            fake_locale = SimpleNamespace(Language=QLocale.Language,
+                system=lambda: SimpleNamespace(language=lambda: language))
+            with patch.object(hit_keyboard, "_windows_row", return_value=None), \
+                 patch.object(hit_keyboard, "QLocale", fake_locale):
+                self.assertEqual(hit_keyboard.keyboard_top_row(), expected)
+
+    def test_native_scan_position_precedes_logical_letter_and_rejects_nonrow(self):
+        for i, expected in enumerate(hit_keyboard.ROW_CLASSES):
+            event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_M, Qt.KeyboardModifier.NoModifier,
+                              0x10+i, ord("M"), 0, "m")
+            self.assertEqual(hit_keyboard.hit_class_for_key(event, row=hit_keyboard.QWERTY, windows=True), expected)
+        offrow = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_A, Qt.KeyboardModifier.NoModifier,
+                          0x1e, ord("A"), 0, "a")
+        self.assertIsNone(hit_keyboard.hit_class_for_key(offrow, row=hit_keyboard.AZERTY, windows=True))
+        synthetic = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Z, Qt.KeyboardModifier.NoModifier)
+        self.assertEqual(hit_keyboard.hit_class_for_key(synthetic, row=hit_keyboard.AZERTY, windows=False), "snare")
+        self.assertIsNone(hit_keyboard.hit_class_for_key(synthetic, row=hit_keyboard.QWERTY, windows=False))
 
     def test_row_keyboard_and_both_selectors_share_original_labels(self):
         row = self._row()
