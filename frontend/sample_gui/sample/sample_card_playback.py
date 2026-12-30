@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 from frontend.ui import themed_icon
+from frontend.styles import theme
 from frontend.reserve.reserve_entry import reserve_entry_from_sample
 from frontend.reserve.reserve_preview import ensure_reserve_preview
 
@@ -152,12 +153,12 @@ class SampleCardPlayback:
             if hasattr(self.card.play_button, "set_icon_pair"):
                 self.card.play_button.set_icon_pair(
                     icon_name,
-                    icon_color_normal="#cfcfcf",
+                    icon_color_normal=theme.manager.p.TEXT,
                     icon_color_hover="#121212",
                 )
             else:
                 self.card.play_button.setIcon(
-                    themed_icon(icon_name, size=14, color="#cfcfcf")
+                    themed_icon(icon_name, size=14, color=theme.manager.p.TEXT)
                 )
         except RuntimeError:
             # Objet Qt deja detruit (deleteLater), on ignore.

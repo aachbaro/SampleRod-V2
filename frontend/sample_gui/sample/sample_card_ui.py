@@ -253,7 +253,7 @@ class SampleCardUIBuilder:
         c.play_button = self._make_round_btn(
             "player-play",
             "Lire",
-            color_normal=icon_normal,
+            color_normal=p.TEXT,
             color_hover=icon_hover,
             size=btn_size,
             icon_size=btn_icon,
@@ -750,4 +750,4 @@ class SampleCardUIBuilder:
         card.archive_button.update_colors(p.TEXT_MUTED, icon_hover, border)
         card.normalize_button.update_colors(p.WARNING, icon_hover, border)
         card.waveform_button.update_colors(p.TEXT_MUTED, icon_hover, border)
-        card.play_button.update_colors(p.TEXT_MUTED, icon_hover, border)
+        card.play_button.update_colors(p.TEXT, icon_hover, border)

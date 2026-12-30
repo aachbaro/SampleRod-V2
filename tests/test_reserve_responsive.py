@@ -210,6 +210,8 @@ def child():
                 card = next(iter(history._card_widgets.values()))
                 card.sample.name = "silence-b"
                 card.refresh_display()
+                assert card.play_button.isEnabled()
+                assert card.play_button._icon_color_normal == theme.manager.p.TEXT
                 QTest.qWait(50)
                 short_slider_width = card.playback_slider.width()
                 assert short_slider_width >= 48, (requested, card.width(), short_slider_width)

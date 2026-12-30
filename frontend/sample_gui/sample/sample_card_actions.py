@@ -24,6 +24,7 @@ import os
 from PySide6.QtWidgets import QMessageBox
 
 from frontend.ui import themed_icon
+from frontend.styles import theme
 
 
 class SampleCardHeaderActions:
@@ -107,12 +108,12 @@ class SampleCardHeaderActions:
                 if hasattr(c.play_button, "set_icon_pair"):
                     c.play_button.set_icon_pair(
                         "player-play",
-                        icon_color_normal="#cfcfcf",
+                        icon_color_normal=theme.manager.p.TEXT,
                         icon_color_hover="#121212",
                     )
                 else:
                     c.play_button.setIcon(
-                        themed_icon("player-play", size=14, color="#cfcfcf")
+                        themed_icon("player-play", size=14, color=theme.manager.p.TEXT)
                     )
             except Exception:
                 pass
@@ -130,12 +131,12 @@ class SampleCardHeaderActions:
                 if hasattr(c.play_button, "set_icon_pair"):
                     c.play_button.set_icon_pair(
                         "player-play",
-                        icon_color_normal="#cfcfcf",
+                        icon_color_normal=theme.manager.p.TEXT,
                         icon_color_hover="#121212",
                     )
                 else:
                     c.play_button.setIcon(
-                        themed_icon("player-play", size=14, color="#cfcfcf")
+                        themed_icon("player-play", size=14, color=theme.manager.p.TEXT)
                     )
             except Exception:
                 pass
