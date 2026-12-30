@@ -384,11 +384,13 @@ class Lab(QWidget):
 
         # RIGHT: compact bins, accept both tree/history drags and a click to
         # classify the current fixture. Nothing moves on disk.
-        self.bin_panel,b=panel(margin=10);self.bin_panel.setMinimumWidth(151);self.bin_panel.setMaximumWidth(270)
-        self.split.addWidget(self.bin_panel)
+        self.right_column=QWidget();self.right_column.setMinimumWidth(151);self.right_column.setMaximumWidth(270)
+        right=QVBoxLayout(self.right_column);right.setContentsMargins(0,0,0,0);right.setSpacing(6)
+        self.split.addWidget(self.right_column)
         self.settings_dialog=None
         self.settings_button=Circle("settings","Préférences (maquette)");self.settings_button.clicked.connect(self.open_settings)
-        b.addLayout(row(None,self.settings_button))
+        right.addLayout(row(None,self.settings_button))
+        self.bin_panel,b=panel(margin=10);right.addWidget(self.bin_panel,1)
         self.add_bin_button=Circle("plus","Nouveau bin (maquette)");self.add_bin_button.clicked.connect(self.new_bin)
         b.addLayout(row(label("Bins","section"),None,self.add_bin_button))
         self.bin_list=QVBoxLayout();self.bin_list.setSpacing(7);b.addLayout(self.bin_list)
@@ -601,6 +603,8 @@ def smoke_layout(w):
     w.open_sample(0);w.reserve_tabs.setCurrentIndex(0)
     w.wave.currentWidget().loop_button.setChecked(False)
     w.wave.currentWidget().plot.setXRange(0,w.wave.currentWidget().duration,padding=0)
+    assert not w.bin_panel.isAncestorOf(w.settings_button) and w.settings_button.parentWidget() is w.right_column
+    assert w.settings_button.mapToGlobal(QPoint(0,w.settings_button.height())).y()<=w.bin_panel.mapToGlobal(QPoint(0,0)).y()
     w.settings_button.click();QApplication.processEvents();d=w.settings_dialog
     assert d.isVisible() and d.stack.count()==4
     d.nav.button(2).click();assert d.stack.currentIndex()==2
