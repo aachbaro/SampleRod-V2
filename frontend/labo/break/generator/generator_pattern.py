@@ -115,13 +115,13 @@ class PatternHeaderSelector(QObject):
         return False
 
     def _integrated_event(self, event) -> bool:
-        """Right click/drag selects; left click offers explicit export only."""
+        """Left click/drag selects; right click offers explicit export only."""
         kind = event.type()
         if kind == QEvent.Type.ContextMenu:
             return True
         if kind == QEvent.Type.MouseButtonPress:
             button = event.button()
-            if button not in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
+            if button not in (Qt.MouseButton.RightButton, Qt.MouseButton.LeftButton):
                 return False
             step = self._step_at(event)
             if step is None: return False
@@ -131,7 +131,7 @@ class PatternHeaderSelector(QObject):
             self._dragged = False
             selected = self._controller.widget._pattern_loop_range
             self._pressed_selected = selected is not None and selected[0] <= step <= selected[1]
-            if button == Qt.MouseButton.RightButton and not self._pressed_selected:
+            if button == Qt.MouseButton.LeftButton and not self._pressed_selected:
                 self._controller._preview_selection_range(step, step)
             return True
         if kind == QEvent.Type.MouseMove and self._pressed_button is not None:
@@ -139,7 +139,7 @@ class PatternHeaderSelector(QObject):
             distance = (event.position().toPoint() - self._press_pos).manhattanLength()
             if (step is not None and step != self._anchor_step) or distance >= QApplication.startDragDistance():
                 self._dragged = True
-            if self._pressed_button == Qt.MouseButton.RightButton and step is not None and step != self._current_step:
+            if self._pressed_button == Qt.MouseButton.LeftButton and step is not None and step != self._current_step:
                 self._current_step = step
                 self._controller._preview_selection_range(self._anchor_step, step)
             return True
@@ -153,7 +153,7 @@ class PatternHeaderSelector(QObject):
             self._pressed_button = self._press_pos = None
             self._anchor_step = self._current_step = None
             self._dragged = self._pressed_selected = False
-            if button == Qt.MouseButton.LeftButton:
+            if button == Qt.MouseButton.RightButton:
                 if not dragged and step is not None:
                     self._controller._open_loop_export_menu(event, step=step)
             elif selected and not dragged and final_step == anchor:
@@ -846,7 +846,7 @@ class BreakGeneratorPatternController:
         action = menu.addAction(label)
         action.setEnabled(not self.widget._pattern_dirty and not self.widget._render_busy)
         action.triggered.connect(lambda _checked=False: self.widget._render_range_artifact(first,last))
-        # Preserve the old range actions now that right click selects the loop.
+        # Preserve the contextual range actions on right click.
         menu.addSeparator()
         locked = all(n in self.widget._pattern_locked_steps for n in range(first,last+1))
         anchored = any(n in self.widget._pattern_step_anchors for n in range(first,last+1))

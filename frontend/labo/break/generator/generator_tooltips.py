@@ -69,7 +69,7 @@ PARAMETER_HELP = {
     "generate_button": "Génère un nouveau pattern avec les réglages actuels, en conservant les steps verrouillés et en tenant compte des ancres. Les variations suivent la nouvelle graine aléatoire.",
     "preview_button": "Écoute le pattern généré, ou la plage de steps sélectionnée, en boucle. Utilise le BPM et les paramètres de rendu actuels.",
     "stop_button": "Arrête la préécoute ou empêche la lecture d'un rendu de préécoute encore en préparation. La sélection du pattern est conservée.",
-    "render_button": "Rend le pattern complet en fichier audio temporaire et l'ajoute aux artefacts de l'atelier. Pour une plage seule, sélectionner par clic droit ou glissement droit, puis cliquer gauche sur ses numéros et choisir Exporter la boucle.",
+    "render_button": "Rend le pattern complet en fichier audio temporaire et l'ajoute aux artefacts de l'atelier. Pour une plage seule, sélectionner par clic gauche ou glissement gauche, puis cliquer droit sur ses numéros et choisir Exporter la boucle.",
     "motifs_table": "Liste des motifs enregistrés : nom, suite des steps, rôle et probabilité de base. Utilisés par Hybrid lorsque Motifs est supérieur à 0 %.",
 }
 
