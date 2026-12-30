@@ -70,6 +70,9 @@ _INLINE: dict[str, str] = {
     "app-window": '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 9h16M9 9v11"/>',
     "square": '<rect x="4" y="4" width="16" height="16" rx="2"/>',
     "player-stop": '<rect x="6" y="6" width="12" height="12" rx="1" fill="currentColor" stroke="none"/>',
+    "one-shot": '<path d="M4 5v14l11-7z" fill="currentColor" stroke="none"/><path d="M19 5v14"/>',
+    "reverse": '<path d="M4 12h16M8 8l-4 4 4 4"/>',
+    "arrows-horizontal": '<path d="M3 9h18M17 5l4 4-4 4M21 15H3M7 11l-4 4 4 4"/>',
     "repeat": '<path d="M4 12V9a3 3 0 0 1 3-3h13"/><path d="M17 3l3 3-3 3"/>'
               '<path d="M20 12v3a3 3 0 0 1-3 3H4"/><path d="M7 21l-3-3 3-3"/>',
     "scissors": '<circle cx="6" cy="7" r="2"/><circle cx="6" cy="17" r="2"/>'

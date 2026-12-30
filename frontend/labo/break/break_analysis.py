@@ -126,6 +126,8 @@ class BreakAnalysisController:
             return
         self.widget.split_button.setEnabled(False)
         self.widget.analyze_button.setEnabled(False)
+        self.widget._analysis_prompt_busy = True
+        self.widget.ui._refresh_analysis_prompt()
         self.widget.status_label.setText("Detection des transients et estimation du BPM...")
         self.widget._break_service.analyze_file(
             working,
@@ -144,6 +146,8 @@ class BreakAnalysisController:
         if not working:
             return
         self.widget.analyze_button.setEnabled(False)
+        self.widget._analysis_prompt_busy = True
+        self.widget.ui._refresh_analysis_prompt()
         self.widget.status_label.setText("Classification des hits depuis les marqueurs...")
 
         result = self.widget._analysis_result
@@ -252,6 +256,8 @@ class BreakAnalysisController:
     def _on_analysis_started(self, path: str) -> None:
         if not self.widget._matches_path(path):
             return
+        self.widget._analysis_prompt_busy = True
+        self.widget.ui._refresh_analysis_prompt()
         self.widget.status_label.setText("Analyse en cours...")
 
     def _apply_analysis_result(
@@ -285,6 +291,7 @@ class BreakAnalysisController:
     def _on_analysis_finished(self, result: DrumAnalysisResult) -> None:
         if not self.widget._matches_path(result.source_path):
             return
+        self.widget._analysis_prompt_busy = False
         self._apply_analysis_result(result, persist=True)
         bpm_str = f" — BPM {result.tempo_bpm:.1f}" if result.tempo_bpm > 1.0 else ""
         restored = self._restored_manual_label_count(result)
@@ -314,5 +321,6 @@ class BreakAnalysisController:
     def _on_analysis_failed(self, path: str, message: str) -> None:
         if path and not self.widget._matches_path(path):
             return
+        self.widget._analysis_prompt_busy = False
         self.widget.status_label.setText(f"Analyse impossible: {message}")
         self.widget._refresh_actions()

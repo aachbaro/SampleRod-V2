@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import os
 
+from PySide6.QtCore import QTimer, Qt
+
 from frontend.sample_gui.wave_form import WaveformWidget
 
 
@@ -28,6 +30,7 @@ class BreakLoaderController:
             return False
         if self.widget._current_path == normalized and self.widget._waveform_widget is not None:
             return True
+        self.widget._analysis_prompt_busy = False
         self.widget._pending_restored_markers = None
         self.widget._current_path = normalized
         self.widget._working_path = normalized
@@ -48,6 +51,8 @@ class BreakLoaderController:
     def _replace_waveform(self, path: str) -> None:
         self._destroy_waveform()
         waveform = WaveformWidget(path, self.widget.app_context)
+        from frontend.labo.waveform_controls_menu import install_waveform_controls_menu
+        install_waveform_controls_menu(waveform)
         waveform.setAcceptDrops(bool(getattr(self.widget, "_drop_replace_enabled", True)))
         waveform.installEventFilter(self.widget)
         self.widget.waveform_layout.addWidget(waveform)
@@ -61,7 +66,11 @@ class BreakLoaderController:
             pass
         loader = getattr(waveform, "loader", None)
         if loader is not None:
-            loader.finished.connect(self._on_waveform_loaded)
+            # Deliver the UI callback to the owning QWidget on the GUI thread.
+            # Very short files may already have finished by this connection.
+            loader.finished.connect(self.widget._on_waveform_loaded, Qt.ConnectionType.QueuedConnection)
+            if loader.isFinished():
+                QTimer.singleShot(0, self.widget._on_waveform_loaded)
         else:
             self._on_waveform_loaded()
 
@@ -82,6 +91,11 @@ class BreakLoaderController:
         self.widget._waveform_widget = None
 
     def _on_waveform_loaded(self) -> None:
+        # A previous editor may finish while another document is being opened.
+        # Do not consume the current cache until its native data is present.
+        if not self._waveform_ready():
+            self.widget._refresh_actions()
+            return
         pending = self.widget._pending_cached_result
         self.widget._pending_cached_result = None
         if pending is not None and self.widget._matches_path(pending.source_path):

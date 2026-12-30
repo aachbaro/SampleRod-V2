@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QRadioButton,
     QScrollArea,
     QSlider,
+    QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -33,6 +34,7 @@ from backend.services.drum_analysis_service import (
     DEFAULT_QUANTIZE_STRENGTH,
 )
 from frontend.styles import theme
+from frontend.ui import IconButton, themed_icon
 
 from .generator import BreakGeneratorPanel
 
@@ -73,12 +75,13 @@ class BreakUIBuilder:
         self.widget._meta_loop.setObjectName("BreakMetaInfo")
         self.widget._meta_loop.setVisible(False)
 
-        hdr_l.addWidget(self.widget.file_label)
+        self.widget.file_label.setMinimumWidth(0)
+        self.widget.file_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        hdr_l.addWidget(self.widget.file_label, 1)
         hdr_l.addWidget(self.widget._meta_dot1)
         hdr_l.addWidget(self.widget._meta_bpm)
         hdr_l.addWidget(self.widget._meta_dot2)
         hdr_l.addWidget(self.widget._meta_loop)
-        hdr_l.addStretch(1)
 
         tab_bar = QWidget()
         tab_bar.setObjectName("BreakTabBar")
@@ -97,24 +100,24 @@ class BreakUIBuilder:
             tab_l.addWidget(btn)
         tab_l.addStretch(1)
 
-        def _icon_btn(text: str, name: str, tip: str, size: int = 28) -> QPushButton:
-            b = QPushButton(text)
+        def _icon_btn(icon: str, name: str, tip: str, size: int = 28) -> IconButton:
+            b = IconButton(icon, tooltip=tip, size="s")
             b.setObjectName(name)
-            b.setToolTip(tip)
-            b.setFixedSize(size, size)
+            b.setAccessibleName(tip.split("\n")[0])
             return b
 
         def _vline() -> QFrame:
             f = QFrame()
-            f.setFrameShape(QFrame.Shape.VLine)
             f.setObjectName("BreakToolbarSep")
+            f.setFixedSize(1, 16)
             return f
 
         page_dc = QWidget()
         page_dc.setObjectName("BreakPageDecoupage")
         dc_l = QVBoxLayout(page_dc)
         dc_l.setContentsMargins(0, 0, 0, 0)
-        dc_l.setSpacing(0)
+        dc_l.setSpacing(2)
+        dc_l.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         self.widget.waveform_host = QWidget()
         self.widget.waveform_host.setObjectName("BreakWaveformHost")
@@ -123,32 +126,34 @@ class BreakUIBuilder:
         self.widget.waveform_layout = QVBoxLayout(self.widget.waveform_host)
         self.widget.waveform_layout.setContentsMargins(0, 0, 0, 0)
         self.widget.waveform_layout.setSpacing(0)
-        self.widget.waveform_host.setMinimumHeight(130)
+        self.widget.waveform_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        self.widget.waveform_host.hide()
 
         toolbar = QWidget()
         toolbar.setObjectName("BreakToolbar")
         tb_l = QHBoxLayout(toolbar)
-        tb_l.setContentsMargins(8, 4, 8, 4)
+        toolbar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        tb_l.setContentsMargins(4, 3, 4, 3)
         tb_l.setSpacing(3)
 
-        self.widget._play_btn = _icon_btn("▶", "BreakIconBtn", "Lecture")
-        self.widget._pause_btn = _icon_btn("⏸", "BreakIconBtn", "Pause")
-        self.widget._stop_btn = _icon_btn("■", "BreakIconBtn", "Stop")
-        self.widget._loop_btn = _icon_btn("🔁", "BreakIconBtnToggle", "Boucle")
+        self.widget._play_btn = _icon_btn("player-play", "BreakIconBtn", "Lecture")
+        self.widget._pause_btn = _icon_btn("player-pause", "BreakIconBtn", "Pause")
+        self.widget._stop_btn = _icon_btn("player-stop", "BreakIconBtn", "Stop")
+        self.widget._loop_btn = _icon_btn("repeat", "BreakIconBtnToggle", "Boucle")
         self.widget._loop_btn.setCheckable(True)
         self.widget._loop_btn.setChecked(True)
 
-        self.widget.split_button = _icon_btn("✂", "BreakIconBtn", "Decoupage automatique")
-        self.widget.analyze_button = _icon_btn("📊", "BreakIconBtn", "Analyser les slices")
+        self.widget.split_button = _icon_btn("scissors", "BreakIconBtn", "Decoupage automatique")
+        self.widget.analyze_button = _icon_btn("wave", "BreakIconBtn", "Analyser les slices")
         self.widget._fill_btn = _icon_btn(
-            "↦",
+            "grid",
             "BreakIconBtn",
             "Propager l'intervalle selectionne jusqu'a la fin\n"
             "(selectionne d'abord une slice ou clique sur un marqueur)",
         )
-        self.widget._undo_btn = _icon_btn("↩", "BreakIconBtn", "Annuler")
+        self.widget._undo_btn = _icon_btn("undo", "BreakIconBtn", "Annuler")
         self.widget._reset_labels_btn = _icon_btn(
-            "⟲",
+            "refresh",
             "BreakIconBtn",
             "Oublier mes corrections de classe pour ce fichier\n"
             "(elles sont sinon reappliquees a chaque analyse)",
@@ -156,6 +161,7 @@ class BreakUIBuilder:
 
         self.widget._slices_label = QLabel("")
         self.widget._slices_label.setObjectName("BreakSlicesCount")
+        self.widget._slices_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
 
         tb_l.addWidget(self.widget._play_btn)
         tb_l.addWidget(self.widget._pause_btn)
@@ -174,6 +180,7 @@ class BreakUIBuilder:
         self.widget._hits_scroll = QScrollArea()
         self.widget._hits_scroll.setObjectName("BreakHitsScroll")
         self.widget._hits_scroll.setWidgetResizable(True)
+        self.widget._hits_scroll.hide()
         self.widget._hits_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.widget._hits_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
@@ -185,20 +192,21 @@ class BreakUIBuilder:
         self.widget.hits_vbox.addStretch(1)
         self.widget._hits_scroll.setWidget(self.widget.hits_container)
 
-        self.widget._empty_label = QLabel("Lance d'abord l'analyse du break.")
+        self.widget._analysis_prompt_busy = False
+        self.widget._empty_label = QPushButton("Dépose un fichier audio")
         self.widget._empty_label.setObjectName("BreakEmptyLabel")
-        self.widget._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.widget._empty_label.setWordWrap(True)
+        self.widget._empty_label.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.widget._empty_label.clicked.connect(self._activate_analysis_prompt)
 
         self.widget.status_label = QLabel("")
         self.widget.status_label.setObjectName("BreakStatus")
         self.widget.status_label.setWordWrap(True)
         self.widget.status_label.setContentsMargins(8, 3, 8, 3)
 
-        dc_l.addWidget(self.widget.waveform_host, 2)
-        dc_l.addWidget(toolbar)
+        dc_l.addWidget(self.widget.waveform_host, 0, Qt.AlignmentFlag.AlignTop)
+        dc_l.addWidget(toolbar, 0, Qt.AlignmentFlag.AlignTop)
         dc_l.addWidget(self.widget._hits_scroll, 1)
-        dc_l.addWidget(self.widget._empty_label)
+        dc_l.addWidget(self.widget._empty_label, 0, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         dc_l.addWidget(self.widget.status_label)
 
         page_tp = QWidget()
@@ -209,18 +217,19 @@ class BreakUIBuilder:
 
         pb_row = QHBoxLayout()
         pb_row.setSpacing(3)
+        pb_row.setAlignment(Qt.AlignmentFlag.AlignTop)
 
-        self.widget._tp_play_btn = _icon_btn("▶", "BreakIconBtn", "Lecture preview")
-        self.widget._tp_stop_btn = _icon_btn("■", "BreakIconBtn", "Stop preview")
+        self.widget._tp_play_btn = _icon_btn("player-play", "BreakIconBtn", "Lecture preview")
+        self.widget._tp_stop_btn = _icon_btn("player-stop", "BreakIconBtn", "Stop preview")
 
-        self.widget._tp_loop_btn = _icon_btn("🔁", "BreakIconBtnToggle", "Boucle")
+        self.widget._tp_loop_btn = _icon_btn("repeat", "BreakIconBtnToggle", "Boucle")
         self.widget._tp_loop_btn.setCheckable(True)
         self.widget._tp_loop_btn.setChecked(True)
-        self.widget._tp_rev_btn = _icon_btn("↩", "BreakIconBtnToggle", "Reverse")
+        self.widget._tp_rev_btn = _icon_btn("reverse", "BreakIconBtnToggle", "Reverse")
         self.widget._tp_rev_btn.setCheckable(True)
-        self.widget._tp_pp_btn = _icon_btn("↔", "BreakIconBtnToggle", "Ping-pong")
+        self.widget._tp_pp_btn = _icon_btn("arrows-horizontal", "BreakIconBtnToggle", "Ping-pong")
         self.widget._tp_pp_btn.setCheckable(True)
-        self.widget._tp_once_btn = _icon_btn("▷", "BreakIconBtnToggle", "One-shot")
+        self.widget._tp_once_btn = _icon_btn("one-shot", "BreakIconBtnToggle", "One-shot")
         self.widget._tp_once_btn.setCheckable(True)
 
         self.widget._tp_mode_group = QButtonGroup(self.widget)
@@ -301,12 +310,12 @@ class BreakUIBuilder:
         actions_row.setSpacing(4)
         actions_row.setContentsMargins(0, 0, 0, 0)
 
-        self.widget.quantize_preview_button = QPushButton("▶  Preview tempo")
+        self.widget.quantize_preview_button = QPushButton("Preview tempo")
         self.widget.quantize_preview_button.setObjectName("BreakIconLabelBtn")
         self.widget.quantize_preview_button.setToolTip("Previsualiser le break quantise")
         self.widget.quantize_preview_button.clicked.connect(self.widget._preview_quantized_break)
 
-        self.widget.quantize_button = QPushButton("⊾  Generer artefact")
+        self.widget.quantize_button = QPushButton("Générer artefact")
         self.widget.quantize_button.setObjectName("BreakIconLabelBtn")
         self.widget.quantize_button.setToolTip("Creer un artefact du break quantise")
         self.widget.quantize_button.clicked.connect(self.widget._create_quantized_preview)
@@ -357,19 +366,49 @@ class BreakUIBuilder:
         if has_bpm:
             self.widget._meta_bpm.setText(f"{r.tempo_bpm:.1f} BPM")
         has_file = bool(self.widget._current_path)
-        self.widget._meta_dot2.setVisible(has_file)
-        self.widget._meta_loop.setVisible(has_file)
+        # The waveform transport already indicates loop state.
+        self.widget._meta_dot2.hide()
+        self.widget._meta_loop.hide()
+        self.widget.file_label.setToolTip(self.widget._current_path or "")
 
     def _update_slices_label(self) -> None:
         r = self.widget._analysis_result
         n = len(r.slices) if r is not None else 0
         self.widget._slices_label.setText(f"{n} slices" if n else "")
 
+    def _activate_analysis_prompt(self):
+        w = self.widget
+        if w._analysis_prompt_busy or not w._waveform_ready() or not w._current_path:
+            return
+        if w.analyze_button.isEnabled():
+            w.analyze_button.click()
+        elif w.split_button.isEnabled():
+            w.split_button.click()
+
+    def _refresh_analysis_prompt(self):
+        w = self.widget
+        if not w._current_path:
+            text = "Dépose un fichier audio"
+        elif not w._waveform_ready():
+            text = "Chargement de la waveform…"
+        elif w._analysis_prompt_busy:
+            text = "Analyse en cours…"
+        elif w.analyze_button.isEnabled():
+            text = "Analyser les marqueurs"
+        elif w.split_button.isEnabled():
+            text = "Découper automatiquement"
+        else:
+            text = "Analyse en cours…"
+        w._empty_label.setText(text)
+        w._empty_label.setEnabled(not w._analysis_prompt_busy and bool(w._current_path) and w._waveform_ready() and
+                                  (w.analyze_button.isEnabled() or w.split_button.isEnabled()))
+
     def _refresh_actions(self) -> None:
         has_path = bool(self.widget._current_path)
         ready = self.widget._waveform_ready()
         analyzed = self.widget._analysis_result is not None
         can_quantize = analyzed and len(self.widget._quantized_slices) >= 2
+        self.widget.waveform_host.setVisible(has_path)
         self.widget._play_btn.setEnabled(has_path and ready)
         self.widget._pause_btn.setEnabled(has_path and ready)
         self.widget._stop_btn.setEnabled(has_path and ready)
@@ -386,6 +425,7 @@ class BreakUIBuilder:
         self.widget.strength_slider.setEnabled(analyzed)
         self.widget.quantize_preview_button.setEnabled(can_quantize)
         self.widget.quantize_button.setEnabled(can_quantize)
+        self._refresh_analysis_prompt()
 
     def _refresh_manual_label_action(self) -> None:
         """Le bouton d'oubli n'a de sens que si des corrections existent."""
@@ -404,6 +444,8 @@ class BreakUIBuilder:
     def _apply_styles(self) -> None:
         p = theme.manager.p
         accent = getattr(p, "ACCENT", p.INFO)
+        self.widget.quantize_preview_button.setIcon(themed_icon("player-play", 16))
+        self.widget.quantize_button.setIcon(themed_icon("plus", 16))
         self.widget.setStyleSheet(
             f"""
             QWidget#BreakRoot {{
@@ -436,7 +478,7 @@ class BreakUIBuilder:
                 border: none;
                 border-bottom: 2px solid transparent;
                 border-radius: 0;
-                padding: 7px 16px;
+                padding: 5px 8px;
                 font-size: 13px;
             }}
             QPushButton#BreakTab:checked {{
@@ -490,7 +532,7 @@ class BreakUIBuilder:
             QFrame#BreakToolbarSep {{
                 background: {p.BORDER};
                 max-width: 1px;
-                margin: 4px 2px;
+                margin: 0;
             }}
             QLabel#BreakSlicesCount {{
                 color: {p.TEXT_MUTED};
@@ -512,11 +554,16 @@ class BreakUIBuilder:
             QWidget#BreakHitsContainer {{
                 background: transparent;
             }}
-            QLabel#BreakEmptyLabel {{
-                color: {p.TEXT_MUTED};
+            QPushButton#BreakEmptyLabel {{
+                color: {p.TEXT};
+                border: 1px solid {p.BORDER};
+                border-radius: 12px;
+                background: {p.BG_CARD};
                 font-size: 12px;
-                padding: 20px;
+                padding: 5px 12px;
             }}
+            QPushButton#BreakEmptyLabel:disabled {{ color: {p.TEXT_MUTED}; border: none; background: transparent; }}
+            QPushButton#BreakEmptyLabel:hover:enabled {{ background: {p.BG_HOVER}; }}
             QLabel#BreakStatus {{
                 color: {p.TEXT_MUTED};
                 font-size: 11px;

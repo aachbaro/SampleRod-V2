@@ -77,6 +77,11 @@ class ContextMenuLinearRegionItem(pg.LinearRegionItem):
         menu.addSeparator()
         stem_action = menu.addAction("Envoyer au separateur de stems")
 
+        if getattr(self._parent, "waveform_options_button", None) is not None:
+            from frontend.labo.waveform_controls_menu import append_waveform_menu
+            menu.addSeparator()
+            append_waveform_menu(menu, self._parent)
+
         global_pos = QCursor.pos()
         action = menu.exec(global_pos)
 

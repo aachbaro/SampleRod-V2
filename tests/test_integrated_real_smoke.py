@@ -191,6 +191,26 @@ def child():
             editor = wave_mod._tabs.currentWidget()
             until(lambda: editor._waveform_ready(), "Waveform not loaded")
             native_wave = editor._waveform_widget
+            # The user's optional live-grid toggle must keep its state and
+            # native handler even when it is hidden behind the menu.
+            from frontend.labo.waveform_controls_menu import append_waveform_menu
+            from PySide6.QtWidgets import QMenu, QPushButton
+            from types import SimpleNamespace
+            check = QPushButton("Grille live")
+            check.setCheckable(True)
+            check.setChecked(True)
+            options = QMenu()
+            append_waveform_menu(options, SimpleNamespace(live_grid_button=check))
+            action = options.actions()[0]
+            assert action.isCheckable() and action.isChecked()
+            action.trigger()
+            assert not check.isChecked()
+            assert native_wave.loudness_button.isHidden()
+            assert native_wave.waveform_options_button.isVisible() or not native_wave.waveform_options_button.isHidden()
+            assert any("LUFS" in a.text() for a in native_wave.waveform_options_menu.actions())
+            if hasattr(native_wave, "live_grid_button"):
+                assert native_wave.live_grid_button.isHidden()
+                assert any("Grille live" in a.text() for a in native_wave.waveform_options_menu.actions())
             native_wave.add_marker(.25)
             native_wave.add_marker(.75)
             editor.create_selection_artifact()
@@ -207,6 +227,33 @@ def child():
             br = ws.open_module("break")
             assert br is not None and br.open_file(a)
             assert br._tabs.count() == 1
+            break_editor = br._tabs.currentWidget()
+            until(lambda: break_editor._waveform_ready(), "Break waveform not loaded")
+            assert break_editor._hits_scroll.isHidden()
+            until(lambda: not break_editor._empty_label.isHidden() and break_editor._empty_label.isEnabled(), "Analysis prompt did not enable: " + break_editor._empty_label.text())
+            assert "Découper" in break_editor._empty_label.text()
+            with patch.object(break_editor.analysis, "_run_auto_split") as automatic:
+                break_editor._empty_label.click()
+                automatic.assert_called_once()
+            assert not break_editor._play_btn.icon().isNull()
+            assert break_editor._play_btn.width() == break_editor._play_btn.height() == 28
+            assert break_editor._waveform_widget.loudness_button.isHidden()
+            assert any("LUFS" in a.text() for a in break_editor._waveform_widget.waveform_options_menu.actions())
+            # Apply deterministic detection metadata to the real UI. No external
+            # detector/renderer or playback is run by this visual regression.
+            from backend.services.drum_analysis_service import DrumAnalysisResult, DrumSlice, DEFAULT_SPLIT_DENSITY
+            hits = tuple(DrumSlice(index=i+1, start_s=i*.5, end_s=(i+1)*.5,
+                                   label=label, confidence=.9, role="groove",
+                                   rhythmic_position="subdivision", secondary_labels=(), layer_score=0.)
+                         for i,label in enumerate(("kick", "snare", "closed_hat", "perc")))
+            result = DrumAnalysisResult(source_path=a, label="break", family="drum", form="loop",
+                       confidence=.8, duration_s=2., sample_rate=44100, tempo_bpm=120.,
+                       pulse_score=.5, regularity=.5, onset_count=4,
+                       split_density=DEFAULT_SPLIT_DENSITY, candidates=(), slices=hits)
+            break_editor._apply_analysis_result(result, persist=False)
+            assert not break_editor._hits_scroll.isHidden()
+            assert break_editor._empty_label.isHidden()
+            assert len(break_editor._hit_rows) == 4
             stem = ws.open_module("stems")
             assert stem is not None and not stem.service.is_available()
             assert stem.service._thread is None
@@ -231,6 +278,17 @@ def child():
                 assert all(n > 0 for n in sizes), sizes
                 assert win.width() <= width, (width, win.width())
                 assert ws.mosaic_scroll.viewport().width() > 0
+                from PySide6.QtWidgets import QWidget, QFrame
+                toolbar = break_editor.findChild(QWidget, "BreakToolbar")
+                assert toolbar.height() <= 38, toolbar.height()
+                assert all(sep.height() <= 16 for sep in toolbar.findChildren(QFrame, "BreakToolbarSep"))
+                # Any horizontal overflow is handled by the enclosing module
+                # scroll area, never clipping the row's icon targets together.
+                controls_break = [break_editor._play_btn, break_editor._pause_btn,
+                                  break_editor._stop_btn, break_editor._loop_btn,
+                                  break_editor.split_button, break_editor.analyze_button,
+                                  break_editor._fill_btn, break_editor._undo_btn]
+                assert all(not x.geometry().intersects(y.geometry()) for i,x in enumerate(controls_break) for y in controls_break[i+1:])
                 assert ws.global_controls.geometry().width() >= 128
                 controls = [win.modular_button, win.theme_button, ws.recorder_button, ws.settings_button]
                 assert all(button.isVisible() for button in controls)
@@ -254,6 +312,7 @@ def child():
             capture = os.environ.get("SAMPLEROD_REAL_SMOKE_CAPTURE")
             if capture:
                 assert win.grab().save(capture), capture
+                assert break_editor.grab().save(str(Path(capture).with_name(Path(capture).stem + "-break.png")))
             from frontend.styles import theme
             initial_theme = theme.manager.name
             win.theme_button.click()

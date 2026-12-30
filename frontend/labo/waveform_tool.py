@@ -45,7 +45,7 @@ import uuid
 
 import numpy as np
 import soundfile as sf
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -362,6 +362,8 @@ class WaveformToolWidget(QWidget):
         self._destroy_waveform_widget()
 
         waveform = WaveformWidget(path, self.app_context)
+        from .waveform_controls_menu import install_waveform_controls_menu
+        install_waveform_controls_menu(waveform)
         waveform.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Maximum,
@@ -377,7 +379,9 @@ class WaveformToolWidget(QWidget):
 
         loader = getattr(waveform, "loader", None)
         if loader is not None:
-            loader.finished.connect(self._on_waveform_loaded)
+            loader.finished.connect(self._on_waveform_loaded, Qt.ConnectionType.QueuedConnection)
+            if loader.isFinished():
+                QTimer.singleShot(0, self._on_waveform_loaded)
         else:
             self._on_waveform_loaded()
 
