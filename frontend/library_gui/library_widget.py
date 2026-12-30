@@ -276,7 +276,7 @@ class LibraryWidget(QWidget):
     def _set_column_visible(self, column: int, key: str, visible: bool) -> None:
         self.table.setColumnHidden(column, not bool(visible))
         self._qs.setValue(f"{self.COLUMN_VISIBILITY_PREFIX}/{key}", bool(visible))
-        if self.embedded_in_reserve:
+        if getattr(self, "embedded_in_reserve", False):
             self._responsive_column_width = -1
             self._apply_responsive_columns()
 
