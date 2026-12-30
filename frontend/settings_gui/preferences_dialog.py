@@ -44,6 +44,10 @@ class PreferencesDialog(QDialog):
         content.addWidget(self.navigation)
         content.addWidget(host, 1)
         root.addLayout(content, 1)
+        # removeTab()/setTabVisible(False) intentionally hides the borrowed
+        # main-window page. Layout reparenting does not clear an explicit hide,
+        # so the lazy panel can materialise invisibly while its sidebar works.
+        host.show()
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
         host.loaded.connect(self._bind_panel)
@@ -61,6 +65,11 @@ class PreferencesDialog(QDialog):
         if tabs is None:
             return
         self._tabs = tabs
+        # The host can already have been instantiated while hidden. Explicitly
+        # expose its content and activate only the page selected by the tabs.
+        self._host.show()
+        panel.show()
+        tabs.show()
         tabs.tabBar().hide()
         for index in range(tabs.count()):
             button = QPushButton(tabs.tabText(index))
@@ -79,6 +88,13 @@ class PreferencesDialog(QDialog):
         button = self._buttons.get(index)
         if button is not None:
             button.setChecked(True)
+        if self._tabs is not None:
+            page = self._tabs.currentWidget()
+            if page is not None:
+                page.show()
+                ensure_loaded = getattr(page, "ensure_loaded", None)
+                if callable(ensure_loaded):
+                    ensure_loaded()
 
     def release_host(self):
         """Return ownership to the ordinary Settings tab before dialog deletion."""
