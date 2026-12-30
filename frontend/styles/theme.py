@@ -164,11 +164,17 @@ class ThemeManager(QObject):
         if app:
             css = build_global_qss(self._palette)
             if app.property("samplerod_integrated_da"):
+                from frontend.styles.integrated_input_controls import IntegratedInputSurface
+                if not getattr(app, "_samplerod_input_surface", None):
+                    app._samplerod_input_surface = IntegratedInputSurface(app, lambda: self.palette)
+                    app.installEventFilter(app._samplerod_input_surface)
                 css += integrated_controls_qss(self._palette) + integrated_menu_qss(self._palette)
                 if not getattr(app, "_samplerod_menu_surface", None):
                     app._samplerod_menu_surface = _IntegratedMenuSurface(app)
                     app.installEventFilter(app._samplerod_menu_surface)
             app.setStyleSheet(css)
+            if getattr(app, "_samplerod_input_surface", None):
+                app._samplerod_input_surface.refresh_existing_controls()
 
 
 # ---------------------------------------------------------------------------
@@ -506,26 +512,13 @@ manager = ThemeManager()
 
 def integrated_controls_qss(p):
     """Shared low-noise native controls, including popup arrows and sliders."""
-    from frontend.ui.icons import icon_qss_url
-    arrow = icon_qss_url("chevron-down", 14, p["TEXT"])
+    from frontend.styles.integrated_input_controls import input_controls_qss
+    controls = input_controls_qss(p)
     return f"""
     QWidget {{ background: transparent; }}
     QMainWindow, QDialog {{ background: {p['BG']}; }}
     QPushButton {{ border-radius: 12px; padding: 3px 9px; font-weight: 400; }}
-    QComboBox, QSpinBox, QDoubleSpinBox {{
-        background: {p['BG_CARD']}; border: 1px solid {p['BORDER']};
-        border-radius: 12px; padding: 3px 8px; min-height: 20px;
-        color: {p['TEXT']};
-    }}
-    QComboBox {{ padding-right: 24px; }}
-    QComboBox::drop-down {{ background: transparent; border: none; width: 23px; }}
-    QComboBox::down-arrow {{ image: {arrow}; width: 14px; height: 14px; }}
-    QComboBox QAbstractItemView {{
-        background: {p['BG_CARD']}; color: {p['TEXT']}; outline: none;
-        border: 1px solid {p['BORDER']}; border-radius: 0px;
-        selection-background-color: {p['BG_HOVER']}; selection-color: {p['TEXT']};
-        padding: 4px;
-    }}
+    {controls}
     QSlider {{ background: transparent; border: none; min-height: 15px; }}
     QSlider::groove:horizontal {{ height: 3px; background: {p['BORDER']}; border-radius: 2px; }}
     QSlider::sub-page:horizontal {{ background: {p['ACCENT']}; border-radius: 2px; }}
