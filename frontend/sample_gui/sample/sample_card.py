@@ -84,6 +84,7 @@ class SampleCard(QWidget):
 
         self.isChecked = False
         self.concat_prev_id = None
+        self._concat_candidate_enabled = False
 
         # self.app_context.audio_player.signals.positionChanged.connect(self.updateSlider)
         self.settings.librariesChanged.connect(self.updateLibraryCombo)
@@ -282,6 +283,7 @@ class SampleCard(QWidget):
     def setConcatCandidate(self, enabled: bool, prev_sample_id=None):
         old_prev = self.concat_prev_id
         self.concat_prev_id = prev_sample_id if enabled else None
+        self._concat_candidate_enabled = bool(enabled)
         self.concat_button.setVisible(enabled)
         self.concat_cancel_button.setVisible(enabled)
         if not enabled and old_prev is not None:
@@ -292,6 +294,7 @@ class SampleCard(QWidget):
             )
         else:
             self.concat_button.setToolTip("Concatener avec le sample precedent")
+        self._apply_responsive_row()
 
     def setNormalizationLocked(self, locked: bool):
         self.normalize_button.setEnabled(not locked)
@@ -374,23 +377,47 @@ class SampleCard(QWidget):
         width = self.width()
         entry = self.playback._entry()
         actionable = bool(entry and str(getattr(entry.status, "value", entry.status)) != "normal")
-        # A stable single badge column leaves the remaining width to the seek bar.
-        available = max(56, min(260, int(width * 0.41)))
-        self.name_slot.setFixedWidth(available)
-        self.length_label.setVisible(width >= 330)
+        # Never use a fixed *minimum* based on the previous card width: a
+        # scroll-area layout otherwise grows to that minimum and cannot shrink.
+        # Short names take only their measured width; long ones yield to seek.
+        full_name = str(self.sample.name)
+        checkbox_width = self.checkbox.sizeHint().width() + 6 if not self.checkbox.isHidden() else 0
+        natural_name = self.name_label.fontMetrics().horizontalAdvance(full_name) + checkbox_width + 10
+        self.length_label.setVisible(width >= 280)
         show_key = QSettings("SampleRod", "Main").value(SHOW_KEY_BADGE_KEY, False, type=bool)
         self.key_badge.setVisible(bool(show_key and getattr(self.sample, "dominant_note", None) and not actionable))
         self.status_label.setVisible(actionable)
         self.status_label.setToolTip(entry.status_label if actionable else "")
-        self.key_slot.setFixedWidth(74 if width >= 330 or actionable else 38)
+        self.key_slot.setFixedWidth(68 if width < 330 else 74)
         self.key_slot.setVisible(actionable or bool(show_key))
-        self.playback_slider.setVisible(width >= 250)
+        self.playback_slider.setVisible(True)
+        compact_concat = self._concat_candidate_enabled and width < 400
+        self.concat_button.setVisible(self._concat_candidate_enabled and not compact_concat)
+        self.concat_cancel_button.setVisible(self._concat_candidate_enabled and not compact_concat)
+        self.concat_menu_action.setVisible(compact_concat)
+        self.dismiss_concat_menu_action.setVisible(compact_concat)
+        # Allocate the title out of the remaining width after reserving the
+        # actual right column and a 48px seek control. QSizePolicy alone gives
+        # it too little space on some Qt styles (even short names elided).
+        margins = self.layout().contentsMargins()
+        controls = [self.play_button, self.length_label, self.key_slot,
+                    self.options_button, self.concat_button, self.concat_cancel_button]
+        visible_controls = [control for control in controls if not control.isHidden()]
+        fixed = sum(control.width() for control in visible_controls)
+        spacing = self._row_layout.spacing() * (len(visible_controls) + 1)
+        available = max(30, width - margins.left() - margins.right() - fixed - spacing - 48)
+        target = max(30, min(260, int(width * .43), natural_name, available))
+        self.name_slot.setMinimumWidth(30)
+        self.name_slot.setMaximumWidth(target)
+        self.name_slot.setMinimumWidth(target)
         if getattr(self, "isRenaming", False):
             self.playback_slider.hide()
             self.length_label.hide()
             self.key_slot.hide()
-            self.name_slot.setFixedWidth(max(56, width - 122))
-        full_name = str(self.sample.name)
+            self.concat_button.hide()
+            self.concat_cancel_button.hide()
+            self.name_slot.setMinimumWidth(30)
+            self.name_slot.setMaximumWidth(16777215)
         self.name_label.setText(full_name)
         self.name_label.setToolTip(full_name)
 

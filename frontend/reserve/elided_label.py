@@ -9,6 +9,7 @@ class ElidedLabel(QLabel):
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setMinimumWidth(0)
+        self.setIndent(0)
         self.setText(text)
 
     def setText(self, text):
@@ -34,7 +35,7 @@ class ElidedLabel(QLabel):
         if self.wordWrap():
             super().setText(self._full_text)
             return
-        available = max(0, self.contentsRect().width() - 2 * self.margin() - 4)
+        available = max(0, self.contentsRect().width() - 2 * self.margin() - 2)
         super().setText(self.fontMetrics().elidedText(self._full_text, Qt.TextElideMode.ElideRight, available))
 
     def resizeEvent(self, event):

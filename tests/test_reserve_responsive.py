@@ -203,24 +203,47 @@ def child():
             until(lambda: bool(history._card_widgets), "No history cards")
             from frontend.reserve.reserve_prefs import prefs
             prefs.set_show_key_badge(True)
-            for requested in (280, 330, 420, 560, 700):
+            for requested in (280, 330, 360, 420, 560, 700):
                 win.resize(1600, 900)
-                ws.splitter.setSizes([requested, 1000, 210])
+                ws.splitter.setSizes([requested, max(600, win.width() - requested - 230), 210])
                 QTest.qWait(120)
                 card = next(iter(history._card_widgets.values()))
+                card.sample.name = "silence-b"
+                card.refresh_display()
+                QTest.qWait(50)
+                short_slider_width = card.playback_slider.width()
+                assert short_slider_width >= 48, (requested, card.width(), short_slider_width)
+                assert history.scroll_area.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+                assert history.scroll_area.horizontalScrollBar().maximum() == 0, (requested, history.scroll_area.horizontalScrollBar().maximum())
+                assert history.content_widget.width() <= history.scroll_area.viewport().width() + 1
+                assert card.geometry().right() <= history.content_widget.width()
+                assert card.key_slot.isVisibleTo(card)
+                assert card.key_slot.geometry().right() <= card.width()
+                assert card.options_button.geometry().right() <= card.width()
                 card.sample.name = "Very long synthetic file name " * 7
                 card.refresh_display()
-                QTest.qWait(30)
+                QTest.qWait(50)
+                assert history.scroll_area.horizontalScrollBar().maximum() == 0
+                assert card.geometry().right() <= history.content_widget.width()
+                assert card.key_slot.geometry().right() <= card.width()
+                assert short_slider_width >= card.playback_slider.width(), (short_slider_width, card.playback_slider.width())
                 assert card.name_label.toolTip() == card.sample.name
                 assert card.name_label.displayText().endswith("…") or card.name_label.displayText().endswith("..."), card.name_label.displayText()
                 assert card.status_slot is card.key_slot
                 assert card.options_button.geometry().right() <= card.width(), (requested, card.width(), card.options_button.geometry())
-                assert card.playback_slider.width() >= 24
+                assert card.playback_slider.width() >= 48
                 card.startRename()
                 QTest.qWait(20)
                 assert card.check_button.geometry().right() <= card.width()
                 assert card.cancel_button.geometry().right() <= card.width()
                 card.cancelRename()
+                capture_dir = os.environ.get("SAMPLEROD_RESERVE_CAPTURE_DIR")
+                if capture_dir and requested in (280, 360):
+                    other = next(c for c in history._card_widgets.values() if c is not card)
+                    other.sample.name = "silence-a"
+                    other.refresh_display()
+                    QTest.qWait(80)
+                    assert reserve.grab().save(str(Path(capture_dir) / f"reserve-history-{requested}.png"))
                 reserve.mode_tabs.setCurrentWidget(reserve.indexed_widget)
                 QTest.qWait(100)
                 indexed = reserve.indexed_widget
@@ -232,7 +255,7 @@ def child():
                 detailed.setChecked(True)
                 assert not indexed.table.isColumnHidden(indexed.COLUMN_INDEX["folder"])
                 detailed.setChecked(False)
-                print("Reserve geometry", requested, reserve.width(), card.width(), indexed.table.viewport().width(), indexed.table.columnWidth(name), flush=True)
+                print("Reserve geometry", requested, reserve.width(), card.width(), short_slider_width, card.playback_slider.width(), indexed.table.viewport().width(), indexed.table.columnWidth(name), flush=True)
                 reserve.mode_tabs.setCurrentWidget(history)
                 QTest.qWait(80)
             assert len(ctx.sample_store.get_cached()) == 2, "Unindexed sample accidentally added"

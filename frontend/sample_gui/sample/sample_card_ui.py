@@ -204,7 +204,7 @@ class SampleCardUIBuilder:
         c.length_label.setObjectName("MetaLabel")
         c.length_label.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         c.length_label.setFixedHeight(24)
-        c.length_label.setFixedWidth(48)
+        c.length_label.setFixedWidth(32)
         # Do not call setVisible(True) before the label has been inserted into
         # the card layout.  A visible parentless QWidget is a native top-level
         # window, which caused one tiny flashing window per Recent sample.
@@ -263,7 +263,7 @@ class SampleCardUIBuilder:
         c.playback_slider.setRange(0, 100)
         c.playback_slider.setValue(0)
         c.playback_slider.setFixedHeight(20)
-        c.playback_slider.setMinimumWidth(24)
+        c.playback_slider.setMinimumWidth(48)
         c.playback_slider.setMaximumWidth(16777215)
         c.playback_slider.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
@@ -300,6 +300,14 @@ class SampleCardUIBuilder:
             "dots-vertical", tooltip="Options", size="s", parent=c
         )
         c.options_menu = self._build_options_menu(c)
+        # When the row is too narrow, concatenate/discard candidate actions
+        # stay accessible in the menu instead of forcing the row to overflow.
+        c.concat_menu_action = c.options_menu.addAction("Concaténer avec le précédent")
+        c.concat_menu_action.triggered.connect(c.onConcatWithPreviousClicked)
+        c.dismiss_concat_menu_action = c.options_menu.addAction("Garder séparé")
+        c.dismiss_concat_menu_action.triggered.connect(c.onDismissConcatClicked)
+        c.concat_menu_action.setVisible(False)
+        c.dismiss_concat_menu_action.setVisible(False)
         c.options_button.clicked.connect(
             lambda: c.options_menu.exec(
                 c.options_button.mapToGlobal(c.options_button.rect().bottomLeft())
@@ -312,11 +320,14 @@ class SampleCardUIBuilder:
         main_layout.setSpacing(2)
 
         header_layout = QHBoxLayout()
-        header_layout.setSpacing(5)
+        c._row_layout = header_layout
+        header_layout.setSpacing(4)
         header_layout.addWidget(c.play_button)
         c.name_slot = QWidget(c)
         c.name_slot.setObjectName("SampleCardNameSlot")
-        c.name_slot.setFixedWidth(180)
+        c.name_slot.setMinimumWidth(30)
+        c.name_slot.setMaximumWidth(180)
+        c.name_slot.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         name_slot_layout = QHBoxLayout(c.name_slot)
         name_slot_layout.setContentsMargins(0, 0, 0, 0)
         name_slot_layout.setSpacing(6)
@@ -328,10 +339,10 @@ class SampleCardUIBuilder:
         c.name_label.setToolTip(str(c.sample.name))
         name_slot_layout.addWidget(c.name_label, 1)
         name_slot_layout.addWidget(c.rename_input, 1)
-        header_layout.addWidget(c.name_slot)
+        header_layout.addWidget(c.name_slot, 1)
         # Preview directement dans la ligne : sa place est toujours reservee,
         # la carte ne change donc jamais de hauteur pendant la lecture.
-        header_layout.addWidget(c.playback_slider, 1)
+        header_layout.addWidget(c.playback_slider, 2)
         header_layout.addWidget(c.length_label)
         header_layout.addWidget(c.check_button)
         header_layout.addWidget(c.cancel_button)

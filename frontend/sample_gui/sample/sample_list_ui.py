@@ -52,13 +52,14 @@ class SampleListUIBuilder:
         SampleListUIBuilder._apply_stylesheet(w)
 
         main_layout = QVBoxLayout(w)
-        main_layout.setContentsMargins(8, 8, 8, 8)
+        compact_reserve = getattr(w, "reserve_actions", None) is not None
+        main_layout.setContentsMargins(*(4, 4, 4, 4) if compact_reserve else (8, 8, 8, 8))
 
         # Panel = one block (header + list) to avoid the "two separate blocks" feel.
         w.panel = QWidget()
         w.panel.setObjectName("SampleListPanel")
         panel_layout = QVBoxLayout(w.panel)
-        panel_layout.setContentsMargins(8, 8, 8, 8)
+        panel_layout.setContentsMargins(*(4, 4, 4, 4) if compact_reserve else (8, 8, 8, 8))
         panel_layout.setSpacing(6)
         main_layout.addWidget(w.panel)
 
@@ -186,7 +187,16 @@ class SampleListUIBuilder:
         w.content_widget.setObjectName("SampleListContent")
         w.content_layout = QVBoxLayout(w.content_widget)
         w.content_layout.setSpacing(2)
-        w.content_layout.setContentsMargins(4, 4, 4, 4)
+        w.content_layout.setContentsMargins(2, 4, 2, 4)
+        if compact_reserve:
+            # There is no inline waveform in Reserve mode. Its rows must fit
+            # the viewport, unlike the standalone legacy editor.
+            w.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+            w.panel.setMinimumWidth(0)
+            w.scroll_area.setMinimumWidth(0)
+            w.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            w.content_widget.setMinimumWidth(0)
+            w.content_widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         w.scroll_area.setWidget(w.content_widget)
         panel_layout.addWidget(w.scroll_area)
 
