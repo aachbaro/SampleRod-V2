@@ -1,15 +1,15 @@
-QWidget { background: #ffffff; color: #111111; font-size: 15px; }
+QWidget { background: #ffffff; color: #111111; font-size: 12px; }
 QLabel { background: transparent; }
 QLabel#eyebrow { color: #686868; font-size: 11px; font-weight: 500; }
-QLabel#title { font-family: Sora; font-size: 36px; font-weight: 600; }
-QLabel#section { font-size: 23px; font-weight: 500; }
-QLabel#sampleTitle { font-size: 30px; font-weight: 500; }
-QLabel#muted { color: #656565; font-size: 13px; }
+QLabel#title { font-family: Sora; font-size: 30px; font-weight: 600; }
+QLabel#section { font-size: 19px; font-weight: 500; }
+QLabel#sampleTitle { font-size: 25px; font-weight: 500; }
+QLabel#muted { color: #656565; font-size: 12px; }
 QLabel#chip { border-radius: 12px; background: #f0f0f0; padding: 4px 10px; font-size: 12px; }
-QLabel#status { color: #646464; font-size: 13px; }
-QFrame#card { background: white; border: 1px solid #111111; border-radius: 20px; }
+QLabel#status { color: #646464; font-size: 12px; }
+QFrame#card { background: white; border: 1px solid #111111; border-radius: 16px; }
 QFrame#separator { background: #e2e2e2; max-height: 1px; border: none; }
-QPushButton { background: white; color: #111111; border: 1px solid #111111; border-radius: 19px; padding: 8px 16px; font-weight: 400; }
+QPushButton { background: white; color: #111111; border: 1px solid #111111; border-radius: 14px; padding: 4px 11px; font-weight: 400; }
 QPushButton:hover { background: #ededed; border-color: #ededed; }
 QPushButton:checked { background: #111111; color: white; border-color: #111111; }
 QPushButton#primary { background: #f8d96e; border-color: #f8d96e; }
@@ -18,16 +18,28 @@ QPushButton#record { background: #bd4d50; border-color: #bd4d50; color: white; }
 QPushButton#record:checked { background: #9e343b; border-color: #9e343b; }
 QPushButton#keep:hover, QPushButton#keep:checked { background: #388267; border-color: #388267; color: white; }
 QPushButton#discard:hover, QPushButton#discard:checked { background: #b94b50; border-color: #b94b50; color: white; }
-QPushButton#icon { padding: 0px; border-radius: 20px; }
+QPushButton#icon { padding: 0px; border-radius: 16px; }
 QPushButton#icon:checked { background: #111111; border-color: #111111; }
 QPushButton#icon:disabled { border-color: #c5c5c5; background: #fafafa; }
 QPushButton:focus { border: 2px solid #507ab4; }
-QLineEdit { background: white; border: 1px solid #111111; border-radius: 18px; padding: 9px 13px; selection-background-color: #f8d96e; selection-color: #111111; }
-QListWidget { border: none; outline: none; background: white; padding: 3px; }
-QListWidget::item { padding: 13px 10px; border-radius: 10px; margin: 3px 0px; color: #111111; }
-QListWidget::item:selected { background: #e6e6e6; color: #111111; }
-QListWidget::item:hover:!selected { background: #f4f4f4; }
+QLineEdit { background: white; border: 1px solid #111111; border-radius: 14px; padding: 5px 10px; selection-background-color: #f8d96e; selection-color: #111111; }
+QListWidget#reserveList { border: none; outline: none; background: white; padding: 3px; }
+QListWidget#reserveList::item { padding: 8px 7px; border-radius: 10px; margin: 3px 0px; color: #111111; }
+QListWidget#reserveList::item:selected { background: #e6e6e6; color: #111111; }
+QListWidget#reserveList::item:hover:!selected { background: #f4f4f4; }
 QScrollBar:vertical { background: transparent; width: 8px; }
 QScrollBar::handle:vertical { background: #c8c8c8; border-radius: 4px; min-height: 25px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QToolTip { color: #111111; background: #ffffff; border: 1px solid #111111; padding: 6px; }
+
+QPushButton#chipButton, QPushButton#compactPill { border-radius: 13px; padding: 3px 10px; min-height: 20px; }
+QPushButton#chipButton:checked { color: white; background: #388267; border-color: #388267; }
+QPushButton#icon { border-radius: 15px; padding: 0px; }
+QToolButton#labNativeButton { background: white; border: 1px solid #111111; border-radius: 15px; padding: 0; }
+QToolButton#labNativeButton:hover { background: #ededed; border-color: #ededed; }
+QToolButton#labNativeButton:checked { background: #111111; border-color: #111111; }
+QToolButton#labNativeButton[primary="true"] { background: #f8d96e; border-color: #f8d96e; }
+QToolButton#labNativeButton:disabled { background: #fafafa; border-color: #c6c6c6; }
+QWidget#WaveformWidget, QFrame#WaveformEditor { border: none; background: transparent; }
+QListWidget#MarkerList { border: none; background: white; padding: 0; }
+QListWidget#MarkerList::item { padding: 0; margin: 0; }
