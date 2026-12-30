@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QStyleOptionComboBox,
     QStyleOptionSpinBox,
     QTabWidget,
+    QTabBar,
     QTableWidget,
     QVBoxLayout,
     QWidget,
@@ -79,6 +80,83 @@ _MOTIF_ROLE_OPTIONS: tuple = (
 # molette (changer le BPM, les bars, passer d'une option a l'autre). Le
 # panneau n'est pas dans un QScrollArea, donc il n'y a pas de conflit avec le
 # defilement de la page. Les knobs, eux, restent insensibles a la molette.
+
+
+class ResponsiveGeneratorGroups(QWidget):
+    """One permanent instance per settings page; switch visibility/grid only.
+
+    At compact widths the native tab bar chooses one page. Wide modules show
+    several pages alongside each other; no audio model, widget, or input is
+    recreated or reparented during resizing.
+    """
+    def __init__(self):
+        super().__init__()
+        self._bar = QTabBar(self)
+        self._bar.setObjectName("BreakGeneratorGroupBar")
+        self._bar.setDrawBase(False)
+        self._bar.currentChanged.connect(self._selection_changed)
+        self._groups = []
+        self._columns = 1
+        self._grid_host = QWidget(self)
+        self._grid = QGridLayout(self._grid_host)
+        self._grid.setContentsMargins(0,0,0,0)
+        self._grid.setSpacing(8)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0,0,0,0); layout.setSpacing(5)
+        layout.addWidget(self._bar)
+        layout.addWidget(self._grid_host)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+
+    def tabBar(self): return self._bar
+    def setDocumentMode(self, enabled): self._bar.setDocumentMode(enabled)
+    def count(self): return len(self._groups)
+    def tabText(self, index): return self._bar.tabText(index)
+    def currentIndex(self): return self._bar.currentIndex()
+    def setCurrentIndex(self, index): self._bar.setCurrentIndex(index)
+    def currentWidget(self):
+        index = self.currentIndex()
+        return self._groups[index][1] if 0 <= index < self.count() else None
+    def widget(self, index): return self._groups[index][1]
+
+    def addTab(self, page, title):
+        frame = QWidget(self._grid_host)
+        frame.setObjectName("BreakGeneratorGroup")
+        frame.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        layout = QVBoxLayout(frame); layout.setContentsMargins(0,0,0,0); layout.setSpacing(2)
+        label = QLabel(title, frame); label.setObjectName("BreakGeneratorGroupTitle")
+        layout.addWidget(label); layout.addWidget(page)
+        self._groups.append((frame,page,label))
+        index = self._bar.addTab(title)
+        self._reflow()
+        return index
+
+    def _selection_changed(self, _index): self._reflow()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        width = event.size().width()
+        columns = 3 if width >= 1150 else 2 if width >= 790 else 1
+        if columns != self._columns:
+            self._columns = columns
+            self._reflow()
+
+    def _reflow(self):
+        columns = self._columns
+        self._bar.setVisible(columns == 1)
+        for col in range(3): self._grid.setColumnStretch(col, 1 if col < columns else 0)
+        for index, (frame,page,label) in enumerate(self._groups):
+            self._grid.removeWidget(frame)
+            if columns == 1:
+                self._grid.addWidget(frame,0,0)
+                label.hide()
+                frame.setVisible(index == self.currentIndex())
+            else:
+                pos = index % columns
+                span = columns - pos if index == self.count()-1 else 1
+                self._grid.addWidget(frame,index//columns,pos,1,span)
+                label.show(); frame.show()
+        self._grid.invalidate()
+        self.updateGeometry()
 
 
 class BreakGeneratorUIBuilder:
@@ -222,7 +300,7 @@ class BreakGeneratorUIBuilder:
             controls_row.addWidget(_lbl("Seed :"))
             controls_row.addWidget(self.widget.seed_value)
             controls_row.addStretch()
-        self.widget.tab_widget = QTabWidget()
+        self.widget.tab_widget = ResponsiveGeneratorGroups() if self.integrated else QTabWidget()
         self.widget.tab_widget.setObjectName("BreakGeneratorTabs")
         if self.integrated:
             self.widget.tab_widget.setDocumentMode(True)
@@ -1123,9 +1201,11 @@ class BreakGeneratorUIBuilder:
                 QPushButton#BreakGeneratorAction[primaryAction="true"]:enabled {{ background: transparent; color: #141414; border: 0; }}
                 QComboBox#BreakGeneratorCombo, QSpinBox#BreakGeneratorSpin, QDoubleSpinBox#BreakGeneratorSpin {{ border-radius: 11px; padding: 3px 6px; }}
                 QTabWidget#BreakGeneratorTabs::pane {{ border: none; background: transparent; }}
-                QTabWidget#BreakGeneratorTabs > QTabBar::tab {{ background: {p.BG_HOVER}; color: {p.TEXT_MUTED}; border: none; border-radius: 12px; padding: 5px 9px; margin-right: 3px; font-weight: 400; }}
-                QTabWidget#BreakGeneratorTabs > QTabBar::tab:selected {{ background: {p.TEXT}; color: {p.BG_CARD}; border: none; }}
+                QTabWidget#BreakGeneratorTabs > QTabBar::tab, QTabBar#BreakGeneratorGroupBar::tab {{ background: {p.BG_HOVER}; color: {p.TEXT_MUTED}; border: none; border-radius: 12px; padding: 5px 9px; margin-right: 3px; font-weight: 400; }}
+                QTabWidget#BreakGeneratorTabs > QTabBar::tab:selected, QTabBar#BreakGeneratorGroupBar::tab:selected {{ background: {p.TEXT}; color: {p.BG_CARD}; border: none; }}
                 QLabel#BreakSectionTitle {{ font-weight: 500; }}
+                QWidget#BreakGeneratorGroup {{ background: transparent; }}
+                QLabel#BreakGeneratorGroupTitle {{ color: {p.TEXT}; font-size: 13px; font-weight: 500; padding: 3px 8px; }}
                 QTableWidget#IntegratedPatternTable {{ background: {p.BG_CARD}; border: 0; padding: 0; }}
                 QTableWidget#IntegratedPatternTable QHeaderView, QTableWidget#IntegratedPatternTable QHeaderView::section,
                 QTableWidget#IntegratedPatternTable QTableCornerButton::section {{ background: {p.BG_CARD}; border: 0; padding: 0; }}

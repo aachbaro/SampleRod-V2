@@ -139,6 +139,12 @@ def child():
             if panel._active_preview_path: break
         assert panel._active_preview_request == {"kind":"loop_range", "start_step":2, "end_step":4}, diagnostics
         assert panel._active_preview_path and panel._is_preview_playing()
+        # Expanding/reducing settings groups while real dummy-output loop is
+        # playing must leave the same preview file, timer and audio ownership.
+        active_path = panel._active_preview_path
+        for width in (900,1200,1500,640):
+            host.resize(width,900); QTest.qWait(50)
+            assert panel._active_preview_path == active_path and panel._is_preview_playing()
         assert panel.preview_button.isChecked() and panel.stop_button.isEnabled()
         # Real async service + real SDL dummy player: old preview continues
         # while rendering, the replacement rotates the true rendered PCM to
