@@ -129,21 +129,45 @@ class RecordWidgetWindow(QMainWindow):
             min(max_y, max(available.top(), frame.y())),
         )
 
-    def recall_to_screen(self, anchor=None):
-        """Recall the existing recorder, without changing its recording state.
+    @staticmethod
+    def _home_position(home_rect: QRect, frame_size: QSize, available: QRect) -> QPoint:
+        """Center the floating frame in a reserved home, then clamp to screen.
 
-        The main window monitor takes priority, otherwise keep the current
-        monitor when possible and fall back to the primary monitor. A visible
-        position on the chosen monitor is preserved.
+        Global coordinates may be negative (secondary screens). The destination
+        remains as close to the anchor as possible even if the app is partly
+        outside the usable monitor area.
         """
-        screen = anchor.window().screen() if anchor is not None else None
+        desired = QPoint(home_rect.x() + (home_rect.width() - frame_size.width()) // 2,
+                         home_rect.y() + (home_rect.height() - frame_size.height()) // 2)
+        max_x = max(available.left(), available.right() - frame_size.width() + 1)
+        max_y = max(available.top(), available.bottom() - frame_size.height() + 1)
+        return QPoint(min(max_x, max(available.left(), desired.x())),
+                      min(max_y, max(available.top(), desired.y())))
+
+    def recall_to_screen(self, anchor=None, *, home=None):
+        """Recall the existing floating recorder without changing recording.
+
+        In the integrated workspace the explicit home wins over its old visible
+        location. A legacy/hidden home retains the old monitor recovery behavior.
+        The recorder is never reparented and may freely be dragged away again.
+        """
+        home_rect = None
+        if home is not None and home.isVisible() and not home.size().isEmpty():
+            home_rect = QRect(home.mapToGlobal(QPoint(0, 0)), home.size())
+        screen = QGuiApplication.screenAt(home_rect.center()) if home_rect is not None else None
+        if screen is None and anchor is not None:
+            screen = anchor.window().screen()
         if screen is None:
             screen = (QGuiApplication.screenAt(self.frameGeometry().center())
                       or QGuiApplication.primaryScreen())
         if self.isMinimized():
             self.showNormal()
         if screen is not None:
-            self.move(self._visible_position(self.frameGeometry(), screen.availableGeometry()))
+            available = screen.availableGeometry()
+            if home_rect is not None:
+                self.move(self._home_position(home_rect, self.frameGeometry().size(), available))
+            else:
+                self.move(self._visible_position(self.frameGeometry(), available))
         if not self.isVisible():
             self.show()
         # A previous explicit close stops polling; reopening must resume it.

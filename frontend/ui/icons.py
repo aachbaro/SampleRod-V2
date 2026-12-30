@@ -67,6 +67,8 @@ _INLINE: dict[str, str] = {
     "player-pause": '<path d="M6 5h4v14H6z" fill="currentColor" stroke="none"/>'
                     '<path d="M14 5h4v14h-4z" fill="currentColor" stroke="none"/>',
     "window": '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 9h16"/>',
+    "recorder-recall": '<circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none"/>'
+                       '<path d="M20 12a8 8 0 1 1-3-6.25M17 3v4h4"/>',
     "app-window": '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 9h16M9 9v11"/>',
     "square": '<rect x="4" y="4" width="16" height="16" rx="2"/>',
     "player-stop": '<rect x="6" y="6" width="12" height="12" rx="1" fill="currentColor" stroke="none"/>',

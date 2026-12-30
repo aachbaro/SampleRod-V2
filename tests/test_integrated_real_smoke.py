@@ -42,7 +42,8 @@ def child():
     assert root == Path.cwd() and root.name.startswith("samplerod-real-smoke-")
     assert not list(root.iterdir()), "Smoke directory must be newly created"
     from unittest.mock import patch
-    from PySide6.QtCore import QSettings, QObject, Signal, QThread, Qt
+    from PySide6.QtCore import QSettings, QObject, Signal, QThread, Qt, QRect, QPoint
+    from PySide6.QtGui import QGuiApplication
     from PySide6.QtWidgets import QApplication
     from PySide6.QtTest import QTest
     import wave
@@ -327,6 +328,11 @@ def child():
             assert not win.record_widget.isVisible()
             ws.recorder_button.click()
             assert win.record_widget.isVisible() and win.record_widget.poll_timer.isActive()
+            assert ws.recorder_home.isVisible() and ws.recorder_home.height() == 80
+            assert ws.recorder_button.icon().cacheKey() != win.modular_button.icon().cacheKey()
+            assert "Rappeler" in ws.recorder_button.toolTip()
+            assert win.record_widget.parent() is None and win.record_widget.isWindow()
+            assert win.record_widget.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
             for width, height in ((840,560),(1024,680),(1280,720),(1440,820),(1920,1080)):
                 win.showNormal()
                 win.resize(width, height)
@@ -351,6 +357,19 @@ def child():
                 controls = [win.modular_button, win.theme_button, ws.recorder_button, ws.settings_button]
                 assert all(button.isVisible() for button in controls)
                 assert all(not a.geometry().intersects(b.geometry()) for i,a in enumerate(controls) for b in controls[i+1:])
+                home_bounds = QRect(ws.recorder_home.mapToGlobal(QPoint()), ws.recorder_home.size())
+                screen = QGuiApplication.screenAt(home_bounds.center()) or win.screen()
+                expected = win.record_widget._home_position(home_bounds, win.record_widget.frameGeometry().size(),
+                                                           screen.availableGeometry())
+                bins_card = ws.findChild(QWidget, "MosaicBins")
+                original_bins_geometry = bins_card.geometry()
+                win.record_widget.move(10,10)
+                ws.recorder_button.click()
+                QTest.qWait(20)
+                assert win.record_widget.pos() == expected
+                assert screen.availableGeometry().contains(win.record_widget.frameGeometry())
+                assert bins_card.geometry() == original_bins_geometry
+                assert ws.recorder_home.height() == 80 and ws.recorder_home.width() >= 155
                 print("geometry", width, height, sizes, flush=True)
             win.resize(1440, 820)
             for reserve_width in (280, 360, 480, 600):

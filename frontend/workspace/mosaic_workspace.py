@@ -238,8 +238,8 @@ class MosaicWorkspace(QWidget):
         self.recorder_button.setObjectName("MosaicRecorder")
         self.recorder_button.setFixedSize(32, 32)
         self.recorder_button.setIconSize(QSize(18, 18))
-        self.recorder_button.setToolTip("Retrouver l\u2019enregistreur flottant")
-        self.recorder_button.setAccessibleName("Retrouver l\u2019enregistreur flottant")
+        self.recorder_button.setToolTip("Rappeler l\u2019enregistreur")
+        self.recorder_button.setAccessibleName("Rappeler l\u2019enregistreur")
         self.recorder_button.clicked.connect(self.recorderRequested)
         settings_row.addWidget(self.recorder_button)
         self.settings_button = RoundedPushButton(surface="circle")
@@ -251,6 +251,24 @@ class MosaicWorkspace(QWidget):
         self.settings_button.clicked.connect(self.settingsRequested)
         settings_row.addWidget(self.settings_button)
         right_layout.addLayout(settings_row)
+
+        # Passive home for the existing floating recorder. Its frame is
+        # 143 x 71 at the current recorder scale, so reserve the full footprint
+        # permanently: returning or dragging it away never moves the bins.
+        self.recorder_home = RoundedFrame(surface="empty")
+        self.recorder_home.setObjectName("MosaicRecorderHome")
+        self.recorder_home.setFixedHeight(80)
+        self.recorder_home.setMinimumWidth(155)
+        self.recorder_home.setAccessibleName("Emplacement de l’enregistreur flottant")
+        self.recorder_home.setToolTip("Le bouton de rappel ramène ici l’enregistreur flottant")
+        home_layout = QVBoxLayout(self.recorder_home)
+        home_layout.setContentsMargins(7, 5, 7, 5)
+        home_layout.addStretch(1)
+        home_hint = QLabel("Enregistreur")
+        home_hint.setObjectName("MosaicRecorderHomeHint")
+        home_hint.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom)
+        home_layout.addWidget(home_hint)
+        right_layout.addWidget(self.recorder_home)
 
         bins_card = RoundedFrame()
         bins_card.setObjectName("MosaicBins")
@@ -656,7 +674,7 @@ class MosaicWorkspace(QWidget):
     def _apply_styles(self, *_):
         p = theme.manager.p
         self.settings_button.setIcon(themed_icon("settings", 18))
-        self.recorder_button.setIcon(themed_icon("app-window", 18))
+        self.recorder_button.setIcon(themed_icon("recorder-recall", 18))
         dark = theme.manager.is_dark()
         background = p.BG if dark else "#ffffff"
         card = p.BG_CARD if dark else "#ffffff"
@@ -677,6 +695,7 @@ class MosaicWorkspace(QWidget):
             QWidget#MosaicTileContents, QWidget#MosaicRight, QWidget#MosaicPaletteBody,
             QWidget#IntegratedMosaic {{ background: transparent; }}
             QScrollArea#MosaicPaletteScroll > QWidget {{ background: {card}; }}
+            QLabel#MosaicRecorderHomeHint {{ color: {p.TEXT_MUTED}; font-size: 10px; background: transparent; }}
             QLabel#MosaicTitle {{ color: {text}; font-size: 18px; font-weight: 500; }}
             QPushButton#MosaicChip {{
                 color: {text}; background: transparent; border: 1px solid {stroke};

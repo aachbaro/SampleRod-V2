@@ -246,6 +246,13 @@ class MainWindow(QMainWindow):
 
         self.app_context.notifications.notificationAdded.connect(self._increment_badge)
 
+    def _recall_recorder(self):
+        home = getattr(self._mosaic_workspace, "recorder_home", None)
+        if home is None:
+            self.record_widget.recall_to_screen(self)
+        else:
+            self.record_widget.recall_to_screen(self, home=home)
+
     def _create_atelier_widget(self):
         if self._startup_mode == "mosaic":
             if self._mosaic_failed:
@@ -253,7 +260,7 @@ class MainWindow(QMainWindow):
             from frontend.workspace.mosaic_workspace import MosaicWorkspace
             self._mosaic_workspace = MosaicWorkspace(self.directory_service, self.app_context)
             self._mosaic_workspace.settingsRequested.connect(self._show_preferences)
-            self._mosaic_workspace.recorderRequested.connect(lambda: self.record_widget.recall_to_screen(self))
+            self._mosaic_workspace.recorderRequested.connect(self._recall_recorder)
             self.atelier_widget = self._mosaic_workspace
             attach_controls = getattr(self._mosaic_workspace, "attach_global_controls", None)
             if callable(attach_controls):
