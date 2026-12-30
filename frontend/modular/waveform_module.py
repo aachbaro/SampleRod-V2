@@ -22,7 +22,7 @@ import os
 import math
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QFileDialog, QTabWidget, QVBoxLayout, QWidget
 
 from frontend.labo.audio_drop import can_accept_audio_drop
@@ -410,9 +410,28 @@ class WaveformModule(QWidget):
         if getattr(wave, "waveform_data", None) is not None:
             apply()
         else:
-            loader = getattr(wave, "loader", None)
-            if loader is not None:
-                loader.finished.connect(apply, Qt.ConnectionType.QueuedConnection)
+            # The native loader starts inside open_file(), before we can
+            # subscribe. Small cached files may finish immediately; a queued
+            # finished connection alone can miss the event entirely. Poll
+            # readiness on the GUI thread with a timer owned by the editor,
+            # never accessing the worker object after its deleteLater.
+            timer = QTimer(editor)
+            timer.setInterval(10)
+            remaining_ticks = 3000
+
+            def check_ready():
+                nonlocal remaining_ticks
+                remaining_ticks -= 1
+                if getattr(editor, "_waveform_widget", None) is not wave or remaining_ticks <= 0:
+                    timer.stop()
+                    timer.deleteLater()
+                elif getattr(wave, "waveform_data", None) is not None:
+                    timer.stop()
+                    timer.deleteLater()
+                    apply()
+
+            timer.timeout.connect(check_ready)
+            timer.start()
 
     def _open_file_dialog(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(
