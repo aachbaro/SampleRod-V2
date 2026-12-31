@@ -73,7 +73,9 @@ def _settings_factory(ctx):
     from frontend.settings_gui.settings_panel import SettingsPanelWidget
 
     # Le gestionnaire debloque la section "Atelier modulaire" (quadrillage).
-    return SettingsPanelWidget(ctx.app_context, window_manager=ctx.window_manager)
+    from frontend.settings_gui.jardin_companion_settings import attach_jardin_settings
+    return attach_jardin_settings(
+        SettingsPanelWidget(ctx.app_context, window_manager=ctx.window_manager), ctx.app_context)
 
 
 def build_default_registry() -> ModuleRegistry:

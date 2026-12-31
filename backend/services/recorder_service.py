@@ -62,6 +62,8 @@ class RecorderService(QObject):
     """
     # Emis quand l'etat d'enregistrement change (True/False)
     recordingStateChanged = Signal(bool)
+    # Explicit worker acknowledgement (not the optimistic button state).
+    recordingStateConfirmed = Signal(bool)
 
     def __init__(self, app_context, sample_rate, block_size):
         super().__init__()
@@ -247,9 +249,11 @@ class RecorderService(QObject):
                 else:
                     self._current_take_sequential = False
                 self._set_recording_state(True)
+                self.recordingStateConfirmed.emit(True)
             elif msg == 'stopped':
                 # Le worker confirme l'arret
                 self._set_recording_state(False)
+                self.recordingStateConfirmed.emit(False)
             elif msg == 'retro_enabled':
                 logger.info(f"RecorderService: retro_enabled -> {payload}")
                 self.retro_enabled = payload

@@ -153,6 +153,9 @@ class MainWindow(QMainWindow):
         # --- Onglet 'Enregistrement' (pop-up flottant)
         self.record_widget = RecordWidgetWindow(self.app_context)
         self.record_widget.show()
+        from frontend.jardin_companion import JardinCompanionController
+        self.jardin_companion = JardinCompanionController(self.app_context, self.record_widget, self)
+        self.app_context.jardin_companion = self.jardin_companion
         # On ne l'ajoute pas aux tabs, c'est une fenÃªtre indÃ©pendante
 
         # Les trois ecrans classiques sont couteux et inutiles au lancement
@@ -285,7 +288,8 @@ class MainWindow(QMainWindow):
     def _create_settings_widget(self):
         from frontend.settings_gui.settings_panel import SettingsPanelWidget
 
-        self.settings_panel = SettingsPanelWidget(self.app_context)
+        from frontend.settings_gui.jardin_companion_settings import attach_jardin_settings
+        self.settings_panel = attach_jardin_settings(SettingsPanelWidget(self.app_context), self.app_context)
         return self.settings_panel
 
     def _on_main_tab_changed(self, _index):
@@ -566,6 +570,8 @@ class MainWindow(QMainWindow):
         if self._exit_started:
             return
         self._exit_started = True
+        if hasattr(self, "jardin_companion"):
+            self.jardin_companion.shutdown()
         logger.info("Fermeture de l'application proprement...")
         if self._preferences_dialog is not None:
             self._preferences_dialog.close()

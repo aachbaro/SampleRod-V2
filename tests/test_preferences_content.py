@@ -146,13 +146,13 @@ def child():
             until(lambda: host.isVisibleTo(dialog) and panel.isVisibleTo(dialog), "Borrowed settings panel is blank")
             assert host.geometry().width() > 350 and host.geometry().height() > 250, host.geometry()
             assert not panel.tabs.tabBar().isVisible()
-            assert len(dialog._buttons) == 4
+            assert len(dialog._buttons) == 5
             pages = []
             scrollable = 0
             # This tests the real native category factories and controls. The
             # local IP probe is substituted, and no mutations/buttons are clicked.
             with patch.object(RemoteControlSettingsWidget, "_get_lan_ip", return_value="127.0.0.1"):
-                for idx in range(4):
+                for idx in range(5):
                     dialog._buttons[idx].click()
                     lazy = panel.tabs.currentWidget()
                     assert panel.tabs.currentIndex() == idx and dialog._buttons[idx].isChecked()
@@ -185,7 +185,7 @@ def child():
                     dialog.resize(880, 620)
                     QTest.qWait(50)
             assert scrollable >= 1, "There should be scrollable content at compact height"
-            assert len(set(map(id, pages))) == 4
+            assert len(set(map(id, pages))) == 5
             # Close/reopen borrows the same real panel/pages, preserving the
             # original native tabbar when the host returns to the fallback tab.
             dialog.close()
@@ -197,14 +197,14 @@ def child():
             win.tab_widget.setCurrentIndex(index)
             QTest.qWait(80)
             assert host.isVisible() and panel.tabs.tabBar().isVisible()
-            assert panel.tabs.currentWidget().loaded_widget is pages[3]
+            assert panel.tabs.currentWidget().loaded_widget is pages[4]
             win.tab_widget.setCurrentWidget(win._atelier_host)
             win.tab_widget.setTabVisible(index, False)
             ws.settings_button.click()
             until(lambda: win._preferences_dialog is not None and host.isVisibleTo(win._preferences_dialog), "Reopened blank host")
             reopened = win._preferences_dialog
-            assert win.settings_panel is panel and panel.tabs.currentWidget().loaded_widget is pages[3]
-            for idx in range(4):
+            assert win.settings_panel is panel and panel.tabs.currentWidget().loaded_widget is pages[4]
+            for idx in range(5):
                 reopened._buttons[idx].click()
                 QTest.qWait(60)
                 assert panel.tabs.currentWidget().loaded_widget is pages[idx] and pages[idx].isVisibleTo(reopened)
